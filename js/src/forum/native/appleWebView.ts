@@ -16,7 +16,12 @@ declare global {
   }
 }
 
-export const usingAppleWebview = (): boolean => Boolean(window.webkit?.messageHandlers);
+// Other iOS browsers (e.g. Chrome) register message handlers of their own, so only the PWABuilder shell's push handlers count.
+export const usingAppleWebview = (): boolean => {
+  const handlers = window.webkit?.messageHandlers;
+
+  return Boolean(handlers?.[PUSH_TOKEN] || handlers?.[PUSH_PERMISSION_REQUEST] || handlers?.[PUSH_PERMISSION_STATE]);
+};
 
 export function requestPushPermissionState(): void {
   window.webkit?.messageHandlers[PUSH_PERMISSION_STATE]?.postMessage(PUSH_PERMISSION_STATE);
