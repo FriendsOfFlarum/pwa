@@ -12,17 +12,14 @@
 
 namespace FoF\PWA\Tests\integration;
 
-use Flarum\Database\AbstractModel;
 use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
 use FoF\PWA\PushSender;
+use FoF\PWA\Tests\fixtures\FakeWebPush;
+use FoF\PWA\Tests\fixtures\TestBlueprint;
 use Illuminate\Contracts\Filesystem\Factory;
 use Illuminate\Database\ConnectionInterface;
-use Laminas\Diactoros\Request;
-use Laminas\Diactoros\Response;
-use Minishlink\WebPush\MessageSentReport;
-use Minishlink\WebPush\SubscriptionInterface;
 use Minishlink\WebPush\WebPush;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -236,7 +233,7 @@ class PayloadPushSender extends PushSender
 {
     public function payload(): array
     {
-        return $this->getPayload(new PayloadBlueprint());
+        return $this->getPayload(new TestBlueprint(), new User());
     }
 }
 
@@ -250,86 +247,8 @@ class TestablePushSender extends PushSender
     }
 
     // What a notification says isn't under test here.
-    protected function getPayload(BlueprintInterface $blueprint): array
+    protected function getPayload(BlueprintInterface $blueprint, User $recipient): array
     {
         return ['title' => 'Title', 'content' => 'Content', 'link' => 'https://example.com'];
-    }
-}
-
-/**
- * Stands in for the push services: records what was queued and reports the
- * given status for each endpoint (201 when not given), without sending anything.
- */
-class FakeWebPush extends WebPush
-{
-    /** @var string[] */
-    public array $queued = [];
-
-    /**
-     * @param array<string, int|null> $statuses null for an endpoint that couldn't be reached
-     */
-    public function __construct(private readonly array $statuses = [], private readonly ?\Closure $beforeReports = null)
-    {
-        // The parent validates the VAPID keys and finds an HTTP client, neither of which is needed.
-    }
-
-    public function queueNotification(SubscriptionInterface $subscription, ?string $payload = null, array $options = [], array $auth = []): void
-    {
-        $this->queued[] = $subscription->getEndpoint();
-    }
-
-    public function flush(?int $batchSize = null): \Generator
-    {
-        if ($this->beforeReports) {
-            ($this->beforeReports)();
-        }
-
-        foreach ($this->queued as $endpoint) {
-            $status = array_key_exists($endpoint, $this->statuses) ? $this->statuses[$endpoint] : 201;
-            $success = $status !== null && $status < 300;
-
-            yield new MessageSentReport(
-                new Request($endpoint, 'POST'),
-                $status === null ? null : new Response(status: $status),
-                $success,
-                $success ? 'OK' : 'Delivery failed',
-            );
-        }
-    }
-}
-
-class TestBlueprint implements BlueprintInterface
-{
-    public function getFromUser(): ?User
-    {
-        return null;
-    }
-
-    public function getSubject(): ?AbstractModel
-    {
-        return null;
-    }
-
-    public function getData(): mixed
-    {
-        return null;
-    }
-
-    public static function getType(): string
-    {
-        return 'pwaTest';
-    }
-
-    public static function getSubjectModel(): string
-    {
-        return User::class;
-    }
-}
-
-class PayloadBlueprint extends TestBlueprint
-{
-    public static function getSubjectModel(): string
-    {
-        return '';
     }
 }
