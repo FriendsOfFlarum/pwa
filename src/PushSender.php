@@ -46,19 +46,24 @@ class PushSender
      */
     public function notify(BlueprintInterface $blueprint, array $userIds = []): void
     {
-        $users = User::with('pushSubscriptions')->whereIn('id', $userIds)->get()->all();
+        // The groups are needed to check what each user may see in the post.
+        $users = User::with(['pushSubscriptions', 'groups'])->whereIn('id', $userIds)->get()->all();
 
         $this->log('[PWA PUSH] Notification Type: '.$blueprint::getType());
         $this->log('[PWA PUSH] Sending for users with ids: '.json_encode(Arr::pluck($users, 'id')));
 
         $notifications = [];
 
-        $payload = json_encode($this->getPayload($blueprint));
-
         /** @var Collection<int, PushSubscription> $subscriptions */
         $subscriptions = new Collection();
 
         foreach ($users as $user) {
+            if ($user->pushSubscriptions->isEmpty()) {
+                continue;
+            }
+
+            $payload = json_encode($this->getPayload($blueprint, $user));
+
             foreach ($user->pushSubscriptions as $subscription) {
                 $subscriptions->push($subscription);
                 $notifications[] = [
@@ -156,9 +161,9 @@ class PushSender
         return new WebPush($auth, $options);
     }
 
-    protected function getPayload(BlueprintInterface $blueprint): array
+    protected function getPayload(BlueprintInterface $blueprint, User $recipient): array
     {
-        $message = $this->notifications->build($blueprint);
+        $message = $this->notifications->build($blueprint, $recipient);
 
         $payload = [
             'title'   => $message->title(),
