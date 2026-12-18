@@ -10,25 +10,33 @@
  * LICENSE file that was distributed with this source code.
  */
 
-use Flarum\Settings\SettingsRepositoryInterface;
+use Illuminate\Database\Schema\Builder;
 use Minishlink\WebPush\VAPID;
 
+// Written through the schema's connection: while the installer enables
+// extensions, the container's settings repository saves nothing.
 return [
-    'up'=> function () {
-        $settings = resolve(SettingsRepositoryInterface::class);
+    'up'=> function (Builder $schema) {
+        $settings = $schema->getConnection()->table('settings');
 
-        if ($settings->get('fof-pwa.vapid.private') && $settings->get('fof-pwa.vapid.public')) {
+        $existing = (clone $settings)->whereIn('key', ['fof-pwa.vapid.private', 'fof-pwa.vapid.public'])->pluck('value', 'key');
+
+        if (!empty($existing['fof-pwa.vapid.private']) && !empty($existing['fof-pwa.vapid.public'])) {
             return;
         }
 
+        $set = function (string $key, string $value) use ($settings) {
+            (clone $settings)->updateOrInsert(['key' => $key], ['value' => $value]);
+        };
+
         try {
             $keys = VAPID::createVapidKeys();
-            $settings->set('fof-pwa.vapid.private', $keys['privateKey']);
-            $settings->set('fof-pwa.vapid.public', $keys['publicKey']);
-            $settings->set('fof-pwa.vapid.success', true);
+            $set('fof-pwa.vapid.private', $keys['privateKey']);
+            $set('fof-pwa.vapid.public', $keys['publicKey']);
+            $set('fof-pwa.vapid.success', '1');
         } catch (\Throwable $e) {
-            $settings->set('fof-pwa.vapid.success', false);
-            $settings->set('fof-pwa.vapid.error', $e->getMessage());
+            $set('fof-pwa.vapid.success', '0');
+            $set('fof-pwa.vapid.error', $e->getMessage());
         }
     },
     'down'=> function () {
