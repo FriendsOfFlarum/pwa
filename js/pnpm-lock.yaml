@@ -188,8 +188,8 @@ importers:
         specifier: ^2.0.0
         version: 2.0.0
       flarum-webpack-config:
-        specifier: ^3.1.1
-        version: 3.1.1(supports-color@10.2.2)(webpack@5.112.2)
+        specifier: ^3.1.2
+        version: 3.1.2(supports-color@10.2.2)(webpack@5.112.2)
       jest:
         specifier: ^29.7.0
         version: 29.7.0(@types/node@26.6.5)(supports-color@10.2.2)
@@ -1766,8 +1766,8 @@ packages:
   flarum-tsconfig@2.0.0:
     resolution: {integrity: sha512-YEyYu9uZCc7WIXw4Q+W60aC2RVSw7/K0tlaVfQrJbovw6Uu0dIV5AdRRtpJFGjVhzv+OmMfbQeG5aI+xxf/gvQ==}
 
-  flarum-webpack-config@3.1.1:
-    resolution: {integrity: sha512-44pUut8hKjNAmqHFsU8K5xS3QmYyiKGtUKpg4HWOiWzbvO4fxRPC5zh+hIeT51tvs+aUz48ZmS6pRYsr8mPGLQ==}
+  flarum-webpack-config@3.1.2:
+    resolution: {integrity: sha512-KRtIidLpXJXTeDn+01DyVqabiGXSS0k2o9hGQW0qglNuNIyuTHG3Hr9Xw0Mi0sDrCz5t/X0GRsFPzCE1P7fflA==}
     peerDependencies:
       webpack: ^5.104.1
 
@@ -3903,7 +3903,7 @@ snapshots:
       clsx: 1.2.1
       color-thief-browser: 2.0.2
       dayjs: 1.11.23
-      flarum-webpack-config: 3.1.1(supports-color@10.2.2)(webpack@5.112.2)
+      flarum-webpack-config: 3.1.2(supports-color@10.2.2)(webpack@5.112.2)
       flat: 5.0.2
       focus-trap: 6.9.4
       format-message: 6.2.4
@@ -4888,7 +4888,7 @@ snapshots:
       '@types/throttle-debounce': 2.1.0
       dayjs: 1.11.23
 
-  flarum-webpack-config@3.1.1(supports-color@10.2.2)(webpack@5.112.2):
+  flarum-webpack-config@3.1.2(supports-color@10.2.2)(webpack@5.112.2):
     dependencies:
       '@babel/core': 7.29.7(supports-color@10.2.2)
       '@babel/plugin-transform-object-assign': 7.29.7(@babel/core@7.29.7(supports-color@10.2.2))
