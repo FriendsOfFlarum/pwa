@@ -17,10 +17,13 @@ use Flarum\Settings\SettingsRepositoryInterface;
 use FoF\PWA\Model\FirebasePushSubscription;
 use Illuminate\Container\Container;
 use Kreait\Firebase\Contract\Messaging;
-use Kreait\Firebase\Exception\Messaging\AuthenticationError;
+use Kreait\Firebase\Exception\Messaging\InvalidMessage;
 use Kreait\Firebase\Exception\Messaging\NotFound;
+use Kreait\Firebase\Exception\MessagingException;
 use Kreait\Firebase\Messaging\CloudMessage;
+use Kreait\Firebase\Messaging\MessageTarget;
 use Kreait\Firebase\Messaging\Notification;
+use Kreait\Firebase\Messaging\SendReport;
 use Psr\Log\LoggerInterface;
 
 class FirebasePushSender
@@ -49,30 +52,44 @@ class FirebasePushSender
             return;
         }
 
-        FirebasePushSubscription::whereIn('user_id', $userIds)->each(function (FirebasePushSubscription $subscription) use ($messaging, $blueprint) {
+        $notifications = [];
+        $undeliverable = [];
+
+        // The user's groups are needed to check what they may see in the post.
+        FirebasePushSubscription::with('user.groups')->whereIn('user_id', $userIds)->each(function (FirebasePushSubscription $subscription) use ($messaging, $blueprint, &$notifications, &$undeliverable) {
+            // Deleted since the subscriptions were loaded.
+            if (!$subscription->user) {
+                return;
+            }
+
+            $notification = $notifications[$subscription->user_id] ??= $this->newNotification($this->notifications->build($blueprint, $subscription->user));
+
             try {
-                $messaging->send($this->newFirebaseCloudMessage($subscription, $blueprint));
-            } catch (AuthenticationError $e) {
-                $this->logger->error($e->getMessage());
-            } catch (NotFound) {
-                $subscription->delete();
+                $messaging->send(CloudMessage::new()->withToken($subscription->token)->withNotification($notification));
+            } catch (MessagingException $e) {
+                // messageTargetWasInvalid() only matches the text, which a 401's "invalid ... access token" also does.
+                // Credential and sender ID errors keep the tokens: a broken config would otherwise lose them all.
+                if ($e instanceof NotFound || ($e instanceof InvalidMessage && SendReport::failure(MessageTarget::with(MessageTarget::TOKEN, $subscription->token), $e)->messageTargetWasInvalid())) {
+                    $undeliverable[] = $subscription->id;
+                } else {
+                    $this->logger->error("[PWA FIREBASE] Message failed to send for subscription {$subscription->id}: {$e->getMessage()}");
+                }
             }
         });
+
+        // Deleted afterwards, as deleting while paging through them would skip some,
+        // and in chunks to stay within the database's limit on bound parameters.
+        foreach (array_chunk($undeliverable, 1000) as $ids) {
+            FirebasePushSubscription::query()->whereIn('id', $ids)->delete();
+        }
     }
 
-    private function newFirebaseCloudMessage(FirebasePushSubscription $subscription, BlueprintInterface $blueprint): CloudMessage
+    private function newNotification(NotificationMessage $message): Notification
     {
-        $message = $this->notifications->build($blueprint);
-
-        return CloudMessage::new()
-            // @phpstan-ignore-next-line
-            ->withTarget('token', $subscription->token)
-            ->withNotification(
-                Notification::fromArray([
-                    'title' => $message->title(),
-                    'body'  => strip_tags($message->body()),
-                ])
-            );
+        return Notification::fromArray([
+            'title' => $message->title(),
+            'body'  => strip_tags($message->body()),
+        ]);
     }
 
     private function hasValidFirebaseSettings(): bool

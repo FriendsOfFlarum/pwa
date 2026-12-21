@@ -19,6 +19,7 @@ use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\Notification\MailableInterface;
 use Flarum\Post\CommentPost;
 use Flarum\Post\Post;
+use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
 use ReflectionClass;
 
@@ -29,8 +30,11 @@ class NotificationBuilder
         "Flarum\Notification\DiscussionRenamedBlueprint",
     ];
 
-    public function __construct(protected TranslatorInterface $translator, protected UrlGenerator $url)
-    {
+    public function __construct(
+        protected TranslatorInterface $translator,
+        protected UrlGenerator $url,
+        protected SettingsRepositoryInterface $settings,
+    ) {
     }
 
     public function supports(string $blueprintClass): bool
@@ -39,13 +43,23 @@ class NotificationBuilder
             || in_array($blueprintClass, self::SUPPORTED_NON_EMAIL_BLUEPRINTS);
     }
 
-    public function build(BlueprintInterface $blueprint): NotificationMessage
+    /**
+     * Build the message in the recipient's language, with the post as they see it.
+     */
+    public function build(BlueprintInterface $blueprint, User $recipient): NotificationMessage
     {
-        return new NotificationMessage(
-            $this->getTitle($blueprint),
-            $this->getBody($blueprint),
-            $this->getUrl($blueprint),
-        );
+        $previousLocale = $this->translator->getLocale();
+        $this->translator->setLocale($recipient->getPreference('locale') ?? $this->settings->get('default_locale'));
+
+        try {
+            return new NotificationMessage(
+                $this->getTitle($blueprint),
+                $this->getBody($blueprint, $recipient),
+                $this->getUrl($blueprint),
+            );
+        } finally {
+            $this->translator->setLocale($previousLocale);
+        }
     }
 
     protected function getTitle(BlueprintInterface $blueprint): string
@@ -64,37 +78,37 @@ class NotificationBuilder
         return '';
     }
 
-    protected function getBody(BlueprintInterface $blueprint): string
+    protected function getBody(BlueprintInterface $blueprint, User $recipient): string
     {
         // If the blueprint provides the post that triggered the notification, use its content instead of falling back to the discussion content.
         $properties = get_object_vars($blueprint);
         // `reply` is the new reply, while `post` may be the referenced post.
         $triggerPost = $properties['reply'] ?? $properties['post'] ?? null;
         if ($triggerPost instanceof CommentPost) {
-            return $triggerPost->formatContent();
+            return $triggerPost->formatContentFor($recipient);
         }
 
         $subject = $blueprint->getSubject();
 
         if ($subject instanceof Discussion) {
-            return $this->getRelevantPostContent($subject);
+            return $this->getRelevantPostContent($subject, $recipient);
         }
 
         if ($subject instanceof CommentPost) {
-            return $subject->formatContent();
+            return $subject->formatContentFor($recipient);
         }
 
         return '';
     }
 
-    protected function getRelevantPostContent(Discussion $discussion): string
+    protected function getRelevantPostContent(Discussion $discussion, User $recipient): string
     {
         $relevantPost = $discussion->mostRelevantPost
             ?: $discussion->firstPost
             ?: $discussion->comments()->first();
 
         return $relevantPost instanceof CommentPost
-            ? $relevantPost->formatContent()
+            ? $relevantPost->formatContentFor($recipient)
             : '';
     }
 
