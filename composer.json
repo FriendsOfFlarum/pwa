@@ -45,7 +45,7 @@
         "flarum/gdpr": "^2.0.0",
         "flarum/testing": "^2.0.0"
     },
-    "minimum-stability": "RC",
+    "minimum-stability": "dev",
     "prefer-stable": true,
     "suggest": {
         "ext-gmp": "This can improve push notification performance."
