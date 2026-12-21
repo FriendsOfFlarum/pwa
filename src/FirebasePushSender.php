@@ -17,6 +17,7 @@ use Flarum\Settings\SettingsRepositoryInterface;
 use FoF\PWA\Model\FirebasePushSubscription;
 use Illuminate\Container\Container;
 use Kreait\Firebase\Contract\Messaging;
+use Kreait\Firebase\Exception\Messaging\InvalidMessage;
 use Kreait\Firebase\Exception\Messaging\NotFound;
 use Kreait\Firebase\Exception\MessagingException;
 use Kreait\Firebase\Messaging\CloudMessage;
@@ -66,8 +67,9 @@ class FirebasePushSender
             try {
                 $messaging->send(CloudMessage::new()->withToken($subscription->token)->withNotification($notification));
             } catch (MessagingException $e) {
-                // A sender ID mismatch is kept: after a switch to the wrong project's config, every token would be lost.
-                if ($e instanceof NotFound || SendReport::failure(MessageTarget::with(MessageTarget::TOKEN, $subscription->token), $e)->messageTargetWasInvalid()) {
+                // messageTargetWasInvalid() only matches the text, which a 401's "invalid ... access token" also does.
+                // Credential and sender ID errors keep the tokens: a broken config would otherwise lose them all.
+                if ($e instanceof NotFound || ($e instanceof InvalidMessage && SendReport::failure(MessageTarget::with(MessageTarget::TOKEN, $subscription->token), $e)->messageTargetWasInvalid())) {
                     $undeliverable[] = $subscription->id;
                 } else {
                     $this->logger->error("[PWA FIREBASE] Message failed to send for subscription {$subscription->id}: {$e->getMessage()}");

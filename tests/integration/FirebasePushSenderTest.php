@@ -17,6 +17,7 @@ use Flarum\User\User;
 use FoF\PWA\FirebasePushSender;
 use FoF\PWA\Tests\fixtures\TestBlueprint;
 use Kreait\Firebase\Contract\Messaging;
+use Kreait\Firebase\Exception\Messaging\AuthenticationError;
 use Kreait\Firebase\Exception\Messaging\InvalidMessage;
 use Kreait\Firebase\Exception\Messaging\NotFound;
 use Kreait\Firebase\Exception\Messaging\SenderIdMismatch;
@@ -69,6 +70,15 @@ class FirebasePushSenderTest extends TestCase
     public function tokens_of_another_firebase_project_are_kept(): void
     {
         $sent = $this->notify(['token-2' => new SenderIdMismatch('SenderId mismatch')]);
+
+        $this->assertSame(['token-3', 'token-4'], $sent);
+        $this->assertSame(3, $this->database()->table('firebase_push_subscriptions')->count());
+    }
+
+    #[Test]
+    public function tokens_are_kept_when_firebase_refuses_the_credentials(): void
+    {
+        $sent = $this->notify(['token-2' => new AuthenticationError('Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.')]);
 
         $this->assertSame(['token-3', 'token-4'], $sent);
         $this->assertSame(3, $this->database()->table('firebase_push_subscriptions')->count());

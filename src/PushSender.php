@@ -47,7 +47,7 @@ class PushSender
     public function notify(BlueprintInterface $blueprint, array $userIds = []): void
     {
         // The groups are needed to check what each user may see in the post.
-        $users = User::with(['pushSubscriptions', 'groups'])->whereIn('id', $userIds)->get()->all();
+        $users = User::whereHas('pushSubscriptions')->with(['pushSubscriptions', 'groups'])->whereIn('id', $userIds)->get()->all();
 
         $this->log('[PWA PUSH] Notification Type: '.$blueprint::getType());
         $this->log('[PWA PUSH] Sending for users with ids: '.json_encode(Arr::pluck($users, 'id')));

@@ -13,7 +13,6 @@
 namespace FoF\PWA;
 
 use Flarum\Discussion\Discussion;
-use Flarum\Http\RequestUtil;
 use Flarum\Http\UrlGenerator;
 use Flarum\Locale\TranslatorInterface;
 use Flarum\Notification\Blueprint\BlueprintInterface;
@@ -22,7 +21,6 @@ use Flarum\Post\CommentPost;
 use Flarum\Post\Post;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
-use Laminas\Diactoros\ServerRequest;
 use ReflectionClass;
 
 class NotificationBuilder
@@ -87,7 +85,7 @@ class NotificationBuilder
         // `reply` is the new reply, while `post` may be the referenced post.
         $triggerPost = $properties['reply'] ?? $properties['post'] ?? null;
         if ($triggerPost instanceof CommentPost) {
-            return $this->formatFor($triggerPost, $recipient);
+            return $triggerPost->formatContentFor($recipient);
         }
 
         $subject = $blueprint->getSubject();
@@ -97,7 +95,7 @@ class NotificationBuilder
         }
 
         if ($subject instanceof CommentPost) {
-            return $this->formatFor($subject, $recipient);
+            return $subject->formatContentFor($recipient);
         }
 
         return '';
@@ -110,17 +108,8 @@ class NotificationBuilder
             ?: $discussion->comments()->first();
 
         return $relevantPost instanceof CommentPost
-            ? $this->formatFor($relevantPost, $recipient)
+            ? $relevantPost->formatContentFor($recipient)
             : '';
-    }
-
-    /**
-     * @todo Use CommentPost::formatContentFor() once flarum/core ^2.1.0 is required.
-     */
-    protected function formatFor(CommentPost $post, User $recipient): string
-    {
-        // Loaded relations may be scoped to what someone else can see.
-        return $post->withoutRelations()->formatContent(RequestUtil::withActor(new ServerRequest(), $recipient));
     }
 
     protected function getUrl(BlueprintInterface $blueprint): string
