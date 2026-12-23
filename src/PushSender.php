@@ -111,8 +111,7 @@ class PushSender
         $delivered = [];
         $expired = [];
 
-        /** @var MessageSentReport $report */
-        foreach ($webPush->flush() as $report) {
+        $webPush->flushPooled(function (MessageSentReport $report) use (&$delivered, &$expired): void {
             if ($report->isSuccess()) {
                 $delivered[] = $report->getEndpoint();
             } elseif ($report->isSubscriptionExpired()) {
@@ -120,7 +119,7 @@ class PushSender
             } else {
                 $this->log("[PWA PUSH] Message failed to send for subscription {$report->getEndpoint()}: {$report->getReason()}");
             }
-        }
+        });
 
         $this->recordDeliveries($subscriptions, $delivered, $expired);
 
