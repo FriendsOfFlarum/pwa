@@ -44,7 +44,7 @@ class FakeWebPush extends WebPush
         $this->payloads[$subscription->getEndpoint()] = $payload;
     }
 
-    public function flush(?int $batchSize = null): \Generator
+    public function flushPooled(callable $callback, ?int $batchSize = null, ?int $requestConcurrency = null): void
     {
         if ($this->beforeReports) {
             ($this->beforeReports)();
@@ -54,12 +54,12 @@ class FakeWebPush extends WebPush
             $status = array_key_exists($endpoint, $this->statuses) ? $this->statuses[$endpoint] : 201;
             $success = $status !== null && $status < 300;
 
-            yield new MessageSentReport(
+            $callback(new MessageSentReport(
                 new Request($endpoint, 'POST'),
                 $status === null ? null : new Response(status: $status),
                 $success,
                 $success ? 'OK' : 'Delivery failed',
-            );
+            ));
         }
     }
 }
