@@ -167,8 +167,8 @@ importers:
   .:
     devDependencies:
       '@flarum/jest-config':
-        specifier: ^2.1.3
-        version: 2.1.3(@babel/core@7.29.7(supports-color@10.2.2))(@jest/transform@29.7.0(supports-color@10.2.2))(@jest/types@29.6.3)(@types/node@26.6.5)(jest-util@29.7.0)(supports-color@10.2.2)(typescript@7.0.2)(webpack@5.112.2)
+        specifier: ^2.2.0
+        version: 2.2.0(@babel/core@7.29.7(supports-color@10.2.2))(@jest/transform@29.7.0(supports-color@10.2.2))(@jest/types@29.6.3)(@types/node@26.6.5)(jest-util@29.7.0)(supports-color@10.2.2)(typescript@7.0.2)(webpack@5.112.2)
       '@flarum/prettier-config':
         specifier: ^1.0.0
         version: 1.0.0
@@ -893,8 +893,8 @@ packages:
     resolution: {integrity: sha512-Xc3VhU02wqZ1HvHRJUwL09HkZSTvidqY5Ya0NXBSYOxAp+Ln9dcJr9fySI+CkONzP3PekQo9WdzCv0PGER/mOA==}
     engines: {node: '>=14.17.0'}
 
-  '@flarum/jest-config@2.1.3':
-    resolution: {integrity: sha512-XeKjA1wAJXyKFJnpB6qkApmxalXNm3uZkp3gTblWEZH0TbNwdCn2e0yjQW2tV1WIk6wF4/0GsS3z/FWa2BHIug==}
+  '@flarum/jest-config@2.2.0':
+    resolution: {integrity: sha512-pVILNIBR8DHZ5GLHM8mM+TTsQhJgtiGUHHgbsMxuYZlEL2dPV16EM70eszTUAXb/d4zlQKjtUATrJ3+N0uw/Mg==}
 
   '@flarum/prettier-config@1.0.0':
     resolution: {integrity: sha512-3/AcliIi5jPt4i7COb5hsLv6hm4EeXT9yI9I2EuEvhPi2QR+O9Y/8wrqRuO5mDkRzCIhUY+mjIL/f9770Zwfqg==}
@@ -3894,7 +3894,7 @@ snapshots:
 
   '@discoveryjs/json-ext@1.1.0': {}
 
-  '@flarum/jest-config@2.1.3(@babel/core@7.29.7(supports-color@10.2.2))(@jest/transform@29.7.0(supports-color@10.2.2))(@jest/types@29.6.3)(@types/node@26.6.5)(jest-util@29.7.0)(supports-color@10.2.2)(typescript@7.0.2)(webpack@5.112.2)':
+  '@flarum/jest-config@2.2.0(@babel/core@7.29.7(supports-color@10.2.2))(@jest/transform@29.7.0(supports-color@10.2.2))(@jest/types@29.6.3)(@types/node@26.6.5)(jest-util@29.7.0)(supports-color@10.2.2)(typescript@7.0.2)(webpack@5.112.2)':
     dependencies:
       '@types/jest': 29.5.14
       babel-jest: 29.7.0(@babel/core@7.29.7(supports-color@10.2.2))(supports-color@10.2.2)
