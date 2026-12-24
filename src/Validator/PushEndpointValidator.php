@@ -20,7 +20,8 @@ use Illuminate\Support\Str;
 class PushEndpointValidator implements ValidationRule
 {
     /**
-     * Taken from https://github.com/pushpad/known-push-services/blob/master/whitelist.
+     * Taken from https://github.com/pushpad/known-push-services/blob/master/whitelist,
+     * plus Helium's, which that list doesn't have.
      *
      * @var string[]
      */
@@ -33,6 +34,7 @@ class PushEndpointValidator implements ValidationRule
         'updates-autopush.dev.mozaws.net',
         'notify.windows.com',
         'push.apple.com',
+        'push.helium.computer',
     ];
 
     public function __construct(protected TranslatorInterface $translator)
