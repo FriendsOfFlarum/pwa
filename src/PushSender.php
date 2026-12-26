@@ -18,6 +18,7 @@ use ErrorException;
 use Exception;
 use Flarum\Forum\Branding\Branding;
 use Flarum\Http\UrlGenerator;
+use Flarum\Notification\AlertableInterface;
 use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
@@ -170,6 +171,18 @@ class PushSender
             'link'    => $message->url(),
         ];
 
+        if ($key = $this->getNotificationKey($blueprint)) {
+            // For the device to remove the push once the notification was read elsewhere.
+            $payload['notification'] = $key;
+            $payload['sentAt'] = Carbon::now()->getTimestamp();
+            $payload['readUrl'] = $this->url->to('api')->route('fof-pwa.notifications.read.index');
+
+            // For the forum to mark the notification as read when the push is opened.
+            if ($url = $payload['link']) {
+                $payload['link'] = $url.(str_contains($url, '?') ? '&' : '?').http_build_query(['pushNotification' => $key]);
+            }
+        }
+
         // Without an uploaded favicon, core's comes from the app icon.
         $favicon = $this->branding->faviconUrl();
 
@@ -182,6 +195,22 @@ class PushSender
         }
 
         return $payload;
+    }
+
+    /**
+     * Names the notification in the user's list that a push is about, by type and subject,
+     * as its record may not exist yet.
+     */
+    protected function getNotificationKey(BlueprintInterface $blueprint): ?string
+    {
+        $subjectId = $blueprint->getSubject()?->getAttribute('id');
+
+        // Only alerts are in the notification list.
+        if ($subjectId === null || !$blueprint instanceof AlertableInterface) {
+            return null;
+        }
+
+        return $blueprint::getType().'-'.$subjectId;
     }
 
     protected function log(string $message): void
