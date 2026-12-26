@@ -168,8 +168,20 @@ class PushSender
         $payload = [
             'title'   => $message->title(),
             'content' => $message->body(),
-            'link'    => $this->getLink($blueprint, $message),
+            'link'    => $message->url(),
         ];
+
+        if ($key = $this->getNotificationKey($blueprint)) {
+            // For the device to remove the push once the notification was read elsewhere.
+            $payload['notification'] = $key;
+            $payload['sentAt'] = Carbon::now()->getTimestamp();
+            $payload['readUrl'] = $this->url->to('api')->route('fof-pwa.notifications.read.index');
+
+            // For the forum to mark the notification as read when the push is opened.
+            if ($url = $payload['link']) {
+                $payload['link'] = $url.(str_contains($url, '?') ? '&' : '?').http_build_query(['pushNotification' => $key]);
+            }
+        }
 
         // Without an uploaded favicon, core's comes from the app icon.
         $favicon = $this->branding->faviconUrl();
@@ -186,21 +198,19 @@ class PushSender
     }
 
     /**
-     * The link says which notification it came from, so that the forum can mark it as read when opened.
+     * Names the notification in the user's list that a push is about, by type and subject,
+     * as its record may not exist yet.
      */
-    protected function getLink(BlueprintInterface $blueprint, NotificationMessage $message): ?string
+    protected function getNotificationKey(BlueprintInterface $blueprint): ?string
     {
-        $url = $message->url();
         $subjectId = $blueprint->getSubject()?->getAttribute('id');
 
         // Only alerts are in the notification list.
-        if ($url === null || $subjectId === null || !$blueprint instanceof AlertableInterface) {
-            return $url;
+        if ($subjectId === null || !$blueprint instanceof AlertableInterface) {
+            return null;
         }
 
-        return $url.(str_contains($url, '?') ? '&' : '?').http_build_query([
-            'pushNotification' => $blueprint::getType().'-'.$subjectId,
-        ]);
+        return $blueprint::getType().'-'.$subjectId;
     }
 
     protected function log(string $message): void

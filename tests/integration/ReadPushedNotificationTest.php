@@ -108,6 +108,54 @@ class ReadPushedNotificationTest extends TestCase
     }
 
     #[Test]
+    public function lists_when_the_shown_pushes_were_read(): void
+    {
+        $this->app();
+        $readAt = Carbon::parse('2026-01-02 03:04:05');
+        Notification::query()->whereIn('id', [1, 3])->update(['read_at' => $readAt]);
+
+        // One of the two about the first subject is still unread, so that push stays. Another user's
+        // unread one doesn't matter, nor does one without a record count as read.
+        $this->assertSame(
+            ['discussionRenamed-2' => $readAt->getTimestamp()],
+            $this->listRead(['discussionRenamed-1', 'discussionRenamed-2', 'discussionRenamed-2', 'discussionRenamed-99', 'postLiked-2'])
+        );
+
+        Notification::query()->where('id', 2)->update(['read_at' => $readAt->clone()->addMinute()]);
+
+        $this->assertSame(['discussionRenamed-1' => $readAt->getTimestamp() + 60], $this->listRead(['discussionRenamed-1']));
+    }
+
+    #[Test]
+    public function a_withdrawn_notification_covers_the_push_sent_for_it(): void
+    {
+        $this->app();
+        $createdAt = Carbon::parse('2026-01-02 03:04:05');
+        Notification::query()->insert(['is_deleted' => true, 'created_at' => $createdAt] + $this->notification(5, 2, 7, 1));
+
+        $time = $this->listRead(['discussionRenamed-7'])['discussionRenamed-7'];
+
+        $this->assertGreaterThan($createdAt->getTimestamp(), $time);
+        $this->assertLessThan($createdAt->clone()->addDay()->getTimestamp(), $time);
+    }
+
+    #[Test]
+    public function lists_nothing_for_odd_keys(): void
+    {
+        $this->assertSame([], $this->listRead([]));
+        $this->assertSame([], $this->listRead(['nonsense', '-1', 'discussionRenamed-', ['discussionRenamed-1'], 'discussionRenamed-99999999999999999999']));
+        $this->assertSame([], $this->listRead('discussionRenamed-1'));
+    }
+
+    #[Test]
+    public function guests_cannot_list(): void
+    {
+        $response = $this->send($this->request('GET', '/api/pwa/notifications/read')->withQueryParams(['keys' => ['discussionRenamed-1']]));
+
+        $this->assertSame(401, $response->getStatusCode());
+    }
+
+    #[Test]
     public function the_push_link_names_its_notification(): void
     {
         $this->app();
@@ -118,10 +166,14 @@ class ReadPushedNotificationTest extends TestCase
         $post->setRelation('user', User::query()->find(1));
         $post->setRelation('discussion', Discussion::query()->find(1));
 
-        $link = $this->link(new DiscussionRenamedBlueprint($post));
+        $payload = $this->payload(new DiscussionRenamedBlueprint($post));
+        $link = $payload['link'];
 
         $this->assertStringStartsWith('/d/1', parse_url($link, PHP_URL_PATH));
         $this->assertSame('pushNotification=discussionRenamed-1', parse_url($link, PHP_URL_QUERY));
+        $this->assertSame('discussionRenamed-1', $payload['notification']);
+        $this->assertEqualsWithDelta(time(), $payload['sentAt'], 5);
+        $this->assertStringEndsWith('/api/pwa/notifications/read', $payload['readUrl']);
     }
 
     #[Test]
@@ -138,13 +190,28 @@ class ReadPushedNotificationTest extends TestCase
             }
         };
 
-        $this->assertNull(parse_url($this->link($withoutSubject), PHP_URL_QUERY));
-        $this->assertNull(parse_url($this->link($notAlertable), PHP_URL_QUERY));
+        foreach ([$withoutSubject, $notAlertable] as $blueprint) {
+            $payload = $this->payload($blueprint);
+
+            $this->assertNull(parse_url($payload['link'], PHP_URL_QUERY));
+            $this->assertArrayNotHasKey('notification', $payload);
+        }
     }
 
-    private function link(BlueprintInterface $blueprint): string
+    private function payload(BlueprintInterface $blueprint): array
     {
-        return $this->app()->getContainer()->make(LinkPushSender::class)->link($blueprint);
+        return $this->app()->getContainer()->make(PublicPayloadPushSender::class)->payload($blueprint);
+    }
+
+    private function listRead(array|string $keys): array
+    {
+        $response = $this->send(
+            $this->request('GET', '/api/pwa/notifications/read', ['authenticatedAs' => 2])->withQueryParams(['keys' => $keys])
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+
+        return json_decode($response->getBody()->getContents(), true)['read'];
     }
 
     private function read(array $body, ?int $userId = null)
@@ -176,10 +243,10 @@ class ReadPushedNotificationTest extends TestCase
     }
 }
 
-class LinkPushSender extends PushSender
+class PublicPayloadPushSender extends PushSender
 {
-    public function link(BlueprintInterface $blueprint): string
+    public function payload(BlueprintInterface $blueprint): array
     {
-        return $this->getPayload($blueprint, User::query()->find(2))['link'];
+        return $this->getPayload($blueprint, User::query()->find(2));
     }
 }

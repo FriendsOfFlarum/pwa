@@ -17,6 +17,9 @@ jest.unstable_mockModule('flarum/forum/app', () => ({
   default: { request, session, forum: { attribute: () => 'https://forum.test/api' }, store: { all: () => listed, find } },
 }));
 
+const requestRemoval = jest.fn();
+jest.unstable_mockModule(`${process.cwd()}/src/forum/push/removeReadPushNotifications`, () => ({ requestRemoval }));
+
 const flush = () => new Promise((resolve) => setTimeout(resolve));
 const currentUrl = () => window.location.pathname + window.location.search + window.location.hash;
 let markOpenedNotificationAsRead: () => void;
@@ -56,6 +59,7 @@ test('opening a push notification marks its forum notification as read and updat
   );
 
   await flush();
+  expect(requestRemoval).toHaveBeenCalledTimes(1);
   expect(find).toHaveBeenCalledWith('users', '2', {}, expect.anything());
   expect(match.pushAttributes).toHaveBeenCalledWith({ isRead: true });
   for (const other of [otherSubject, otherType, noSubject]) expect(other.pushAttributes).not.toHaveBeenCalled();

@@ -1,5 +1,6 @@
 import app from 'flarum/forum/app';
 import type Notification from 'flarum/common/models/Notification';
+import { requestRemoval } from './removeReadPushNotifications';
 
 const PARAM = 'pushNotification';
 
@@ -30,6 +31,9 @@ export default function markOpenedNotificationAsRead(): void {
       errorHandler: () => {},
     })
     .then(() => {
+      // Other pushes can be about the same notification, such as more likes of the post.
+      requestRemoval();
+
       // The list may have loaded in the meantime.
       app.store
         .all<Notification>('notifications')

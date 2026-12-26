@@ -1,4 +1,5 @@
-import { syncAppBadge } from './appBadge';
+import { clearAppBadge, syncAppBadge } from './appBadge';
+import { removeReadNotifications } from './removeReadNotifications';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -8,6 +9,9 @@ interface PushPayload {
   icon?: string;
   badge?: string;
   link?: string;
+  notification?: string;
+  readUrl?: string;
+  sentAt?: number;
 }
 
 // A new worker doesn't remove the caches an earlier version filled.
@@ -43,6 +47,9 @@ self.addEventListener('push', (event) => {
         badge: payload.badge,
         data: {
           link: payload.link,
+          notification: payload.notification,
+          readUrl: payload.readUrl,
+          sentAt: payload.sentAt,
         },
       });
 
@@ -62,4 +69,11 @@ self.addEventListener('notificationclick', (event) => {
 
 self.addEventListener('notificationclose', (event) => {
   event.waitUntil(syncAppBadge());
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'fof-pwa.removeReadNotifications') {
+    // A push received while the forum is open sets the badge, which the forum only clears when it is brought to the front.
+    event.waitUntil(removeReadNotifications().then((removed) => (removed ? clearAppBadge() : undefined)));
+  }
 });

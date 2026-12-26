@@ -11,6 +11,16 @@ export function syncAppBadge(): Promise<void> {
   return (pending = pending.then(recount));
 }
 
+export function clearAppBadge(): Promise<void> {
+  return (pending = pending.then(async () => {
+    try {
+      await self.navigator.clearAppBadge?.();
+    } catch {
+      // Ignore badge errors so later recounts can still run.
+    }
+  }));
+}
+
 async function recount(): Promise<void> {
   if (!('setAppBadge' in self.navigator)) {
     return;

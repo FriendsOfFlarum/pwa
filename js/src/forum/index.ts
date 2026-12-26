@@ -3,6 +3,7 @@ import addPushNotifications from './push/addPushNotifications';
 import showOptInAlert from './push/showOptInAlert';
 import clearAppBadge from './push/clearAppBadge';
 import markOpenedNotificationAsRead from './push/markOpenedNotificationAsRead';
+import removeReadPushNotifications from './push/removeReadPushNotifications';
 import { getServiceWorkerRegistration, pushConfigured, supportsWebPush } from './push/utils';
 import { syncPushSubscription } from './push/subscription';
 import { usingAppleWebview } from './native/appleWebView';
@@ -13,6 +14,7 @@ export { default as extend } from './extend';
 app.initializers.add('fof-pwa', () => {
   addPushNotifications();
   clearAppBadge();
+  removeReadPushNotifications();
 
   app.beforeMount(() => {
     // Core runs beforeMount callbacks synchronously, so a throw in one stops the forum mounting.

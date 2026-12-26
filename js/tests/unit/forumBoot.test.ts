@@ -22,6 +22,7 @@ jest.unstable_mockModule(src('extend'), () => ({ default: [] }));
 jest.unstable_mockModule(src('push/addPushNotifications'), () => ({ default: () => {} }));
 jest.unstable_mockModule(src('push/clearAppBadge'), () => ({ default: () => {} }));
 jest.unstable_mockModule(src('push/markOpenedNotificationAsRead'), () => ({ default: markOpenedNotificationAsRead }));
+jest.unstable_mockModule(src('push/removeReadPushNotifications'), () => ({ default: () => {} }));
 jest.unstable_mockModule(src('push/showOptInAlert'), () => ({ default: showOptInAlert }));
 jest.unstable_mockModule(src('push/subscription'), () => ({ syncPushSubscription }));
 jest.unstable_mockModule(src('push/utils'), () => ({

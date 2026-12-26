@@ -27,6 +27,11 @@ return [
             'fof-pwa.firebase-config.store',
             ApiController\AddFirebaseConfigController::class
         )
+        ->get(
+            '/pwa/notifications/read',
+            'fof-pwa.notifications.read.index',
+            ApiController\ListReadPushedNotificationsController::class
+        )
         ->post(
             '/pwa/notifications/read',
             'fof-pwa.notifications.read',
