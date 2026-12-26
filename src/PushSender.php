@@ -18,6 +18,7 @@ use ErrorException;
 use Exception;
 use Flarum\Forum\Branding\Branding;
 use Flarum\Http\UrlGenerator;
+use Flarum\Notification\AlertableInterface;
 use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
@@ -167,7 +168,7 @@ class PushSender
         $payload = [
             'title'   => $message->title(),
             'content' => $message->body(),
-            'link'    => $message->url(),
+            'link'    => $this->getLink($blueprint, $message),
         ];
 
         // Without an uploaded favicon, core's comes from the app icon.
@@ -182,6 +183,24 @@ class PushSender
         }
 
         return $payload;
+    }
+
+    /**
+     * The link says which notification it came from, so that the forum can mark it as read when opened.
+     */
+    protected function getLink(BlueprintInterface $blueprint, NotificationMessage $message): ?string
+    {
+        $url = $message->url();
+        $subjectId = $blueprint->getSubject()?->getAttribute('id');
+
+        // Only alerts are in the notification list.
+        if ($url === null || $subjectId === null || !$blueprint instanceof AlertableInterface) {
+            return $url;
+        }
+
+        return $url.(str_contains($url, '?') ? '&' : '?').http_build_query([
+            'pushNotification' => $blueprint::getType().'-'.$subjectId,
+        ]);
     }
 
     protected function log(string $message): void

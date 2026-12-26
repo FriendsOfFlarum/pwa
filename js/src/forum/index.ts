@@ -2,6 +2,7 @@ import app from 'flarum/forum/app';
 import addPushNotifications from './push/addPushNotifications';
 import showOptInAlert from './push/showOptInAlert';
 import clearAppBadge from './push/clearAppBadge';
+import markOpenedNotificationAsRead from './push/markOpenedNotificationAsRead';
 import { getServiceWorkerRegistration, pushConfigured, supportsWebPush } from './push/utils';
 import { syncPushSubscription } from './push/subscription';
 import { usingAppleWebview } from './native/appleWebView';
@@ -14,6 +15,13 @@ app.initializers.add('fof-pwa', () => {
   clearAppBadge();
 
   app.beforeMount(() => {
+    // Core runs beforeMount callbacks synchronously, so a throw in one stops the forum mounting.
+    try {
+      markOpenedNotificationAsRead();
+    } catch (error) {
+      console.error('[fof-pwa] Marking the opened notification as read failed:', error);
+    }
+
     if ('share' in navigator && app.forum.attribute<boolean>('fofPwaShareButtons')) {
       loadOptional(() => import('./share/addShareControls'));
     }
@@ -22,7 +30,7 @@ app.initializers.add('fof-pwa', () => {
       loadOptional(() => import('./native/addFirebasePushNotifications'));
     }
 
-    // Core runs beforeMount callbacks synchronously, so a throw here (e.g. blocked storage) would stop the forum mounting.
+    // The same goes for this one, e.g. with blocked storage.
     try {
       showOptInAlert();
     } catch (error) {

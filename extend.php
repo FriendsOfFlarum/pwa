@@ -27,6 +27,11 @@ return [
             'fof-pwa.firebase-config.store',
             ApiController\AddFirebaseConfigController::class
         )
+        ->post(
+            '/pwa/notifications/read',
+            'fof-pwa.notifications.read',
+            ApiController\ReadPushedNotificationController::class
+        )
         ->post('/reset_vapid', 'fof-pwa.reset_vapid', ApiController\ResetVAPIDKeysController::class),
 
     (new Extend\Frontend('forum'))
