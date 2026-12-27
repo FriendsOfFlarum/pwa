@@ -60,6 +60,10 @@ class PushNotificationDriver implements NotificationDriverInterface
             return $user->getPreference(User::getNotificationPreferenceKey($blueprint->getType(), 'push'));
         });
 
+        if (!$users) {
+            return;
+        }
+
         $userIds = Arr::pluck($users, 'id');
 
         $this->queue->push(new SendPushNotificationsJob($blueprint, $userIds));

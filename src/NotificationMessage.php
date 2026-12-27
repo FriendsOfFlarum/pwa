@@ -14,6 +14,10 @@ namespace FoF\PWA;
 
 class NotificationMessage
 {
+    /**
+     * @param string $title plain text
+     * @param string $body  HTML
+     */
     public function __construct(
         protected string $title,
         protected string $body,
@@ -23,18 +27,16 @@ class NotificationMessage
 
     public function title(): string
     {
-        return $this->excerpt($this->title, 30);
+        return $this->excerpt($this->title, 100);
     }
 
     public function body(): string
     {
-        return $this->excerpt($this->body, 200);
+        return $this->excerpt(html_entity_decode(strip_tags($this->body), ENT_QUOTES, 'UTF-8'), 200);
     }
 
     private function excerpt(string $text, int $max): string
     {
-        $text = html_entity_decode(strip_tags($text), ENT_QUOTES, 'UTF-8');
-
         if (mb_strlen($text) > $max) {
             $text = mb_substr($text, 0, $max);
 

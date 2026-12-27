@@ -43,7 +43,8 @@
     "require-dev": {
         "flarum/phpstan": "^2.0.0",
         "flarum/gdpr": "^2.0.0",
-        "flarum/testing": "^2.0.0"
+        "flarum/testing": "^2.0.0",
+        "flarum/messages": "^2.1.0"
     },
     "minimum-stability": "dev",
     "prefer-stable": true,
@@ -70,6 +71,10 @@
         "flarum-extension": {
             "title": "FoF PWA",
             "category": "feature",
+            "optional-dependencies": [
+                "flarum/gdpr",
+                "flarum/messages"
+            ],
             "icon": {
                 "name": "fas fa-mobile-alt",
                 "backgroundColor": "#e74c3c",
