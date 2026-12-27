@@ -35,7 +35,7 @@ class PushNotification implements ExtenderInterface
      *
      * @template T of BlueprintInterface
      *
-     * @param class-string<T>                            $blueprintClass
+     * @param class-string<T>                           $blueprintClass
      * @param (callable(T, User): ?string)|class-string $callback
      */
     public function link(string $blueprintClass, callable|string $callback): self
