@@ -152,9 +152,13 @@ class NotificationBuilder
 
     protected function getPostUrl(Post $post): string
     {
-        return $this->url->to('forum')->route(
-            'discussion',
-            ['id' => $post->discussion_id, 'near' => $post->number]
-        );
+        $parameters = ['id' => $post->discussion_id];
+
+        // The column is nullable, so an imported post can lack a number. The router can't build a link from null.
+        if ($post->number) {
+            $parameters['near'] = $post->number;
+        }
+
+        return $this->url->to('forum')->route('discussion', $parameters);
     }
 }

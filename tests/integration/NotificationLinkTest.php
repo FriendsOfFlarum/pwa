@@ -67,6 +67,29 @@ class NotificationLinkTest extends TestCase
         });
     }
 
+    #[Test]
+    public function post_only_available_as_the_subject_links_to_itself(): void
+    {
+        $this->assertLink('/d/1/5', new SubjectPostBlueprint($this->post(1, 5)));
+    }
+
+    #[Test]
+    public function new_post_without_a_number_links_to_the_discussion(): void
+    {
+        $this->assertLink('/d/1', new class($this->discussion(1), $this->post(1, null)) extends DiscussionBlueprint {
+            public function __construct(Discussion $discussion, public Post $post)
+            {
+                parent::__construct($discussion);
+            }
+        });
+    }
+
+    #[Test]
+    public function subject_post_without_a_number_links_to_the_discussion(): void
+    {
+        $this->assertLink('/d/1', new SubjectPostBlueprint($this->post(1, null)));
+    }
+
     private function assertLink(string $path, BlueprintInterface $blueprint): void
     {
         $recipient = new User();
@@ -85,7 +108,7 @@ class NotificationLinkTest extends TestCase
         return $discussion;
     }
 
-    private function post(int $discussionId, int $number): CommentPost
+    private function post(int $discussionId, ?int $number): CommentPost
     {
         $post = new CommentPost();
         $post->discussion_id = $discussionId;
@@ -150,6 +173,23 @@ class PostBlueprint extends LinkBlueprint
     public function getSubject(): ?AbstractModel
     {
         return $this->post;
+    }
+
+    public static function getSubjectModel(): string
+    {
+        return Post::class;
+    }
+}
+
+class SubjectPostBlueprint extends LinkBlueprint
+{
+    public function __construct(private Post $subject)
+    {
+    }
+
+    public function getSubject(): ?AbstractModel
+    {
+        return $this->subject;
     }
 
     public static function getSubjectModel(): string
