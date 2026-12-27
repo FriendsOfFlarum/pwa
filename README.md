@@ -52,7 +52,7 @@ return [
 
 ### Choosing what a push notification opens
 
-A web push notification opens its notification's user, discussion or post, and the forum's home page for anything else. If your extension's notifications are about something else, or should open another page, set their link in your `extend.php`:
+A web push notification opens its notification's user, discussion or post, and the forum's home page for anything else. For a notification about a discussion or post, a post in the blueprint's public `$reply` or `$post` property comes first, so that a new reply opens at the reply. If your extension's notifications are about something else, or should open another page, set their link in your `extend.php`:
 
 ```php
 use Flarum\Extend;

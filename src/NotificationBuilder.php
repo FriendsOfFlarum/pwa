@@ -102,9 +102,7 @@ class NotificationBuilder
     protected function getBody(BlueprintInterface $blueprint, User $recipient): string
     {
         // If the blueprint provides the post that triggered the notification, use its content instead of falling back to the discussion content.
-        $properties = get_object_vars($blueprint);
-        // `reply` is the new reply, while `post` may be the referenced post.
-        $triggerPost = $properties['reply'] ?? $properties['post'] ?? null;
+        $triggerPost = $this->getTriggerPost($blueprint);
         if ($triggerPost instanceof CommentPost) {
             return $triggerPost->formatContentFor($recipient);
         }
@@ -126,6 +124,18 @@ class NotificationBuilder
         }
 
         return '';
+    }
+
+    /**
+     * The post that triggered the notification, if the blueprint provides it.
+     */
+    protected function getTriggerPost(BlueprintInterface $blueprint): ?Post
+    {
+        $properties = get_object_vars($blueprint);
+        // `reply` is the new reply, while `post` may be the referenced post.
+        $post = $properties['reply'] ?? $properties['post'] ?? null;
+
+        return $post instanceof Post ? $post : null;
     }
 
     protected function getRelevantPostContent(Discussion $discussion, User $recipient): string
@@ -152,8 +162,6 @@ class NotificationBuilder
 
     protected function getUrl(BlueprintInterface $blueprint): string
     {
-        $link = $this->url->to('forum')->base();
-
         $subject = $blueprint->getSubject();
 
         if ($blueprint instanceof DiscussionRenamedBlueprint) {
@@ -170,18 +178,33 @@ class NotificationBuilder
                 return $this->url->to('forum')->route('user', ['username' => $subject->display_name]);
 
             case Discussion::class:
+                // A new post in a discussion has the discussion as its subject: open that post, not the first one.
+                if ($triggerPost = $this->getTriggerPost($blueprint)) {
+                    return $this->getPostUrl($triggerPost);
+                }
+
                 /** @var Discussion $subject */
                 return $this->url->to('forum')->route('discussion', ['id' => $subject->id]);
 
             case Post::class:
                 /** @var Post $subject */
-                return $this->url->to('forum')->route(
-                    'discussion',
-                    ['id' => $subject->discussion_id, 'near' => $subject->number]
-                );
+                // For a reply to a post, the subject is the post replied to.
+                return $this->getPostUrl($this->getTriggerPost($blueprint) ?? $subject);
 
             default:
                 return $this->url->to('forum')->base();
         }
+    }
+
+    protected function getPostUrl(Post $post): string
+    {
+        $parameters = ['id' => $post->discussion_id];
+
+        // The column is nullable, so an imported post can lack a number. The router can't build a link from null.
+        if ($post->number) {
+            $parameters['near'] = $post->number;
+        }
+
+        return $this->url->to('forum')->route('discussion', $parameters);
     }
 }
