@@ -88,7 +88,7 @@ class FirebasePushSender
     {
         return Notification::fromArray([
             'title' => $message->title(),
-            'body'  => strip_tags($message->body()),
+            'body'  => $message->body(),
         ]);
     }
 
