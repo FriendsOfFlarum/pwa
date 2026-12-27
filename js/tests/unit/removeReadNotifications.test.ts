@@ -60,8 +60,31 @@ test('the forum has the ones read on it removed, and the rest stay', async () =>
   const [url, options] = request.mock.calls[0];
   expect(url.searchParams.getAll('keys[]')).toEqual(['postLiked-1', 'postMentioned-2']);
   expect(options).toMatchObject({ credentials: 'same-origin', cache: 'no-store' });
-  // One received while the forum is open set the badge.
+  // The badge counts what is left.
+  expect(calls).toEqual(['set 3']);
+});
+
+test('the badge is cleared when none is left', async () => {
+  pushed('postLiked-1');
+  read = { 'postLiked-1': SENT_AT + 60 };
+
+  await forumAsks();
+
   expect(calls).toEqual(['clear']);
+});
+
+test('a push that arrives during the request keeps its badge', async () => {
+  pushed('postLiked-1');
+  read = { 'postLiked-1': SENT_AT + 60 };
+  request.mockImplementationOnce(async () => {
+    await dispatch('push', { data: { json: () => ({ title: 'new' }) } });
+    return { ok: true, json: async () => ({ read }) } as Response;
+  });
+
+  await forumAsks();
+
+  expect(shown).toHaveLength(1);
+  expect(calls.at(-1)).toBe('set 1');
 });
 
 test('one sent after the last read is new, and stays along with the badge', async () => {

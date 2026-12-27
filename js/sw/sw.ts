@@ -1,4 +1,4 @@
-import { clearAppBadge, syncAppBadge } from './appBadge';
+import { syncAppBadge } from './appBadge';
 import { removeReadNotifications } from './removeReadNotifications';
 
 declare const self: ServiceWorkerGlobalScope;
@@ -73,7 +73,7 @@ self.addEventListener('notificationclose', (event) => {
 
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'fof-pwa.removeReadNotifications') {
-    // A push received while the forum is open sets the badge, which the forum only clears when it is brought to the front.
-    event.waitUntil(removeReadNotifications().then((removed) => (removed ? clearAppBadge() : undefined)));
+    // Closing them here fires no notificationclose.
+    event.waitUntil(removeReadNotifications().then((removed) => (removed ? syncAppBadge() : undefined)));
   }
 });

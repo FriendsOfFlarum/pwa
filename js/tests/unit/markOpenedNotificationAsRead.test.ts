@@ -20,6 +20,7 @@ jest.unstable_mockModule('flarum/forum/app', () => ({
 const requestRemoval = jest.fn();
 jest.unstable_mockModule(`${process.cwd()}/src/forum/push/removeReadPushNotifications`, () => ({ requestRemoval }));
 
+const SIGNATURE = '0123456789abcdef0123456789abcdef';
 const flush = () => new Promise((resolve) => setTimeout(resolve));
 const currentUrl = () => window.location.pathname + window.location.search + window.location.hash;
 let markOpenedNotificationAsRead: () => void;
@@ -43,7 +44,7 @@ test('opening a push notification marks its forum notification as read and updat
     notification('postMentioned', '12'),
     notification('postLiked', null),
   ]);
-  window.history.replaceState({ kept: true }, '', '/d/1/5?pushNotification=postLiked-12');
+  window.history.replaceState({ kept: true }, '', `/d/1/5?pushNotification=postLiked-12-${SIGNATURE}`);
 
   markOpenedNotificationAsRead();
 
@@ -54,7 +55,7 @@ test('opening a push notification marks its forum notification as read and updat
     expect.objectContaining({
       method: 'POST',
       url: 'https://forum.test/api/pwa/notifications/read',
-      body: { type: 'postLiked', subjectId: '12' },
+      body: { key: `postLiked-12-${SIGNATURE}` },
     })
   );
 
@@ -66,12 +67,16 @@ test('opening a push notification marks its forum notification as read and updat
   expect(redraw).toHaveBeenCalled();
 });
 
-test('a type with a hyphen is read whole, and the rest of the URL stays', () => {
-  window.history.replaceState(null, '', '/d/1?sort=new&pushNotification=acme-thing-7#end');
+test('a type with a hyphen is read whole, and the rest of the URL stays', async () => {
+  const [match] = (listed = [notification('acme-thing', '7')]);
+  window.history.replaceState(null, '', `/d/1?sort=new&pushNotification=acme-thing-7-${SIGNATURE}#end`);
   markOpenedNotificationAsRead();
 
   expect(currentUrl()).toBe('/d/1?sort=new#end');
-  expect(request).toHaveBeenCalledWith(expect.objectContaining({ body: { type: 'acme-thing', subjectId: '7' } }));
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ body: { key: `acme-thing-7-${SIGNATURE}` } }));
+
+  await flush();
+  expect(match.pushAttributes).toHaveBeenCalledWith({ isRead: true });
 });
 
 test('an ordinary page is left alone', () => {
@@ -84,7 +89,7 @@ test('an ordinary page is left alone', () => {
 
 test('a guest and a malformed link only get the URL cleaned', () => {
   session.user = null;
-  window.history.replaceState(null, '', '/d/1?pushNotification=postLiked-12');
+  window.history.replaceState(null, '', `/d/1?pushNotification=postLiked-12-${SIGNATURE}`);
   markOpenedNotificationAsRead();
   expect(currentUrl()).toBe('/d/1');
 
@@ -96,11 +101,13 @@ test('a guest and a malformed link only get the URL cleaned', () => {
   expect(request).not.toHaveBeenCalled();
 });
 
-test('a failed request is ignored', async () => {
+test('a refused or failed request changes nothing', async () => {
+  const [match] = (listed = [notification('postLiked', '12')]);
   request.mockRejectedValue(new Error('offline'));
-  window.history.replaceState(null, '', '/d/1?pushNotification=postLiked-12');
+  window.history.replaceState(null, '', `/d/1?pushNotification=postLiked-12-${SIGNATURE}`);
   markOpenedNotificationAsRead();
   await flush();
 
   expect(find).not.toHaveBeenCalled();
+  expect(match.pushAttributes).not.toHaveBeenCalled();
 });

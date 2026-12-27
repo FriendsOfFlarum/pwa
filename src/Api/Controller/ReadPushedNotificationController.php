@@ -16,6 +16,8 @@ use Flarum\Bus\Dispatcher;
 use Flarum\Http\RequestUtil;
 use Flarum\Notification\Command\ReadNotification;
 use Flarum\Notification\Notification;
+use Flarum\User\Exception\PermissionDeniedException;
+use FoF\PWA\NotificationKey;
 use Illuminate\Support\Arr;
 use Laminas\Diactoros\Response\EmptyResponse;
 use Psr\Http\Message\ResponseInterface;
@@ -25,11 +27,11 @@ use Psr\Http\Server\RequestHandlerInterface;
 /**
  * Marks the forum notification behind an opened push notification as read.
  *
- * It is found by type and subject, as its record may not exist yet when the push is sent.
+ * Only the key from a push sent to the user is accepted, see NotificationKey.
  */
 class ReadPushedNotificationController implements RequestHandlerInterface
 {
-    public function __construct(protected Dispatcher $bus)
+    public function __construct(protected Dispatcher $bus, protected NotificationKey $keys)
     {
     }
 
@@ -38,20 +40,17 @@ class ReadPushedNotificationController implements RequestHandlerInterface
         $actor = RequestUtil::getActor($request);
         $actor->assertRegistered();
 
-        $body = (array) $request->getParsedBody();
-        $type = Arr::get($body, 'type');
-        $subjectId = filter_var(Arr::get($body, 'subjectId'), FILTER_VALIDATE_INT);
+        [$type, $subjectId] = $this->keys->read($actor, Arr::get((array) $request->getParsedBody(), 'key'))
+            ?? throw new PermissionDeniedException();
 
-        if (is_string($type) && $subjectId !== false) {
-            $id = Notification::query()
-                ->where(['user_id' => $actor->id, 'type' => $type, 'subject_id' => $subjectId])
-                ->whereNull('read_at')
-                ->max('id');
+        $id = Notification::query()
+            ->where(['user_id' => $actor->id, 'type' => $type, 'subject_id' => $subjectId])
+            ->whereNull('read_at')
+            ->max('id');
 
-            // Core marks every notification of the type about the subject, as it does from the notification list.
-            if ($id) {
-                $this->bus->dispatch(new ReadNotification((int) $id, $actor));
-            }
+        // Core marks every notification of the type about the subject, as it does from the notification list.
+        if ($id) {
+            $this->bus->dispatch(new ReadNotification((int) $id, $actor));
         }
 
         return new EmptyResponse();

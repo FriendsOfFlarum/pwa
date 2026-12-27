@@ -38,6 +38,7 @@ class PushSender
         protected UrlGenerator $url,
         protected NotificationBuilder $notifications,
         protected Branding $branding,
+        protected NotificationKey $keys,
     ) {
     }
 
@@ -171,7 +172,7 @@ class PushSender
             'link'    => $message->url(),
         ];
 
-        if ($key = $this->getNotificationKey($blueprint)) {
+        if ($key = $this->getNotificationKey($blueprint, $recipient)) {
             // For the device to remove the push once the notification was read elsewhere.
             $payload['notification'] = $key;
             $payload['sentAt'] = Carbon::now()->getTimestamp();
@@ -179,7 +180,9 @@ class PushSender
 
             // For the forum to mark the notification as read when the push is opened.
             if ($url = $payload['link']) {
-                $payload['link'] = $url.(str_contains($url, '?') ? '&' : '?').http_build_query(['pushNotification' => $key]);
+                $parts = explode('#', $url, 2);
+                $parts[0] .= (str_contains($parts[0], '?') ? '&' : '?').http_build_query(['pushNotification' => $key]);
+                $payload['link'] = implode('#', $parts);
             }
         }
 
@@ -198,10 +201,9 @@ class PushSender
     }
 
     /**
-     * Names the notification in the user's list that a push is about, by type and subject,
-     * as its record may not exist yet.
+     * Names the notification in the recipient's list that a push is about.
      */
-    protected function getNotificationKey(BlueprintInterface $blueprint): ?string
+    protected function getNotificationKey(BlueprintInterface $blueprint, User $recipient): ?string
     {
         $subjectId = $blueprint->getSubject()?->getAttribute('id');
 
@@ -210,7 +212,7 @@ class PushSender
             return null;
         }
 
-        return $blueprint::getType().'-'.$subjectId;
+        return $this->keys->make($recipient, $blueprint::getType(), $subjectId);
     }
 
     protected function log(string $message): void

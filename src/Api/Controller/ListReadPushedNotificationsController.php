@@ -15,6 +15,7 @@ namespace FoF\PWA\Api\Controller;
 use Carbon\Carbon;
 use Flarum\Http\RequestUtil;
 use Flarum\Notification\Notification;
+use FoF\PWA\NotificationKey;
 use Illuminate\Support\Arr;
 use Laminas\Diactoros\Response\JsonResponse;
 use Psr\Http\Message\ResponseInterface;
@@ -36,8 +37,14 @@ class ListReadPushedNotificationsController implements RequestHandlerInterface
 
     /**
      * How long after its notification was created a push may have been sent, in seconds.
+     *
+     * Kept short, as a later push about the same subject may have no notification to tell them apart.
      */
-    protected const int SEND_DELAY = 3600;
+    protected const int SEND_DELAY = 300;
+
+    public function __construct(protected NotificationKey $keys)
+    {
+    }
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
@@ -46,13 +53,12 @@ class ListReadPushedNotificationsController implements RequestHandlerInterface
 
         $types = [];
         $subjectIds = [];
-        $read = [];
+        $names = [];
 
         foreach (array_slice((array) Arr::get($request->getQueryParams(), 'keys', []), 0, self::LIMIT) as $key) {
-            if (is_string($key) && preg_match('/^(.+)-(\d{1,10})$/', $key, $matches)) {
-                $read[$key] = 0;
-                $types[] = $matches[1];
-                $subjectIds[] = (int) $matches[2];
+            if ($notification = $this->keys->read($actor, $key)) {
+                [$types[], $subjectIds[]] = $notification;
+                $names[$key] = implode('-', $notification);
             }
         }
 
@@ -68,17 +74,19 @@ class ListReadPushedNotificationsController implements RequestHandlerInterface
         $withdrawn = $this->times($query->clone()->where('is_deleted', true), 'created_at');
         $unread = $this->times($query->clone()->whereNull('read_at')->where('is_deleted', false), 'created_at');
 
-        foreach ($read as $key => $_) {
-            $read[$key] = max($readAt[$key] ?? 0, isset($withdrawn[$key]) ? $withdrawn[$key] + self::SEND_DELAY : 0);
-        }
+        $read = array_map(fn (string $name) => max(
+            $readAt[$name] ?? 0,
+            // That time is a guess, so an unread one may be what the push is about.
+            isset($withdrawn[$name]) && !isset($unread[$name]) ? $withdrawn[$name] + self::SEND_DELAY : 0
+        ), $names);
 
-        return new JsonResponse(['read' => (object) array_diff_key(array_filter($read), $unread)]);
+        return new JsonResponse(['read' => (object) array_filter($read)]);
     }
 
     /**
      * @param \Illuminate\Database\Eloquent\Builder<Notification> $query
      *
-     * @return array<string, int> the latest time in the column, by notification key
+     * @return array<string, int> the latest time in the column, by type and subject
      */
     protected function times($query, string $column): array
     {

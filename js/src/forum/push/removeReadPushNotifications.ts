@@ -4,6 +4,10 @@ import Notification from 'flarum/common/models/Notification';
 import NotificationListState from 'flarum/forum/states/NotificationListState';
 import { getServiceWorkerRegistration, supportsWebPush } from './utils';
 
+const MIN_INTERVAL = 30_000;
+
+let lastRequest = -Infinity;
+
 /**
  * Have the service worker remove this device's push notifications that were read on the forum.
  */
@@ -12,6 +16,8 @@ export function requestRemoval(): void {
   if (document.visibilityState !== 'visible') return;
 
   if (!app.session?.user || !supportsWebPush() || window.Notification.permission !== 'granted') return;
+
+  lastRequest = Date.now();
 
   // Deferred so that reading navigator.serviceWorker, which can throw, rejects into the catch below.
   void Promise.resolve()
@@ -35,5 +41,8 @@ export default function removeReadPushNotifications(): void {
 
   app.beforeMount(requestRemoval);
 
-  document.addEventListener('visibilitychange', requestRemoval);
+  document.addEventListener('visibilitychange', () => {
+    // Don't ask again on every switch between tabs or apps.
+    if (Date.now() - lastRequest >= MIN_INTERVAL) requestRemoval();
+  });
 }

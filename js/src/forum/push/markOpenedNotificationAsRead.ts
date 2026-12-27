@@ -12,7 +12,8 @@ const PARAM = 'pushNotification';
  */
 export default function markOpenedNotificationAsRead(): void {
   const url = new URL(window.location.href);
-  const [, type, subjectId] = url.searchParams.get(PARAM)?.match(/^(.+)-(\d+)$/) ?? [];
+  // The last part is a signature, which the forum checks.
+  const [key, type, subjectId] = url.searchParams.get(PARAM)?.match(/^(.+)-(\d+)-[0-9a-f]+$/) ?? [];
 
   if (!url.searchParams.has(PARAM)) return;
 
@@ -20,14 +21,14 @@ export default function markOpenedNotificationAsRead(): void {
   url.searchParams.delete(PARAM);
   window.history.replaceState(window.history.state, '', url);
 
-  if (!type || !app.session.user) return;
+  if (!key || !app.session.user) return;
 
   app
     .request<void>({
       method: 'POST',
       url: `${app.forum.attribute<string>('apiUrl')}/pwa/notifications/read`,
-      body: { type, subjectId },
-      // The post still opened, so there is nothing to tell the user.
+      body: { key },
+      // Refused if the push was for another account. The post still opened, so there is nothing to tell the user.
       errorHandler: () => {},
     })
     .then(() => {

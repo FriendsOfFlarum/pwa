@@ -45,7 +45,12 @@ beforeAll(async () => {
   (await import(`${process.cwd()}/src/forum/push/removeReadPushNotifications`)).default();
 });
 
+let now = Date.now();
+const wait = (ms: number) => void (now += ms);
+
 beforeEach(() => {
+  jest.spyOn(Date, 'now').mockImplementation(() => now);
+  wait(60_000);
   postMessage.mockClear();
   session.user = {};
   supported = true;
@@ -60,11 +65,31 @@ test('the worker is asked on opening the forum, on coming back to it, and after 
   expect(postMessage).toHaveBeenCalledTimes(1);
   expect(postMessage).toHaveBeenCalledWith({ type: 'fof-pwa.removeReadNotifications' });
 
+  wait(60_000);
   document.dispatchEvent(new Event('visibilitychange'));
   await flush();
   expect(postMessage).toHaveBeenCalledTimes(2);
 
   new NotificationModel().save();
+  await flush();
+  expect(postMessage).toHaveBeenCalledTimes(3);
+});
+
+test('switching back and forth does not ask every time, but reading a notification does', async () => {
+  const comeBack = () => document.dispatchEvent(new Event('visibilitychange'));
+
+  comeBack();
+  wait(5_000);
+  comeBack();
+  await flush();
+  expect(postMessage).toHaveBeenCalledTimes(1);
+
+  new NotificationModel().save();
+  await flush();
+  expect(postMessage).toHaveBeenCalledTimes(2);
+
+  wait(30_000);
+  comeBack();
   await flush();
   expect(postMessage).toHaveBeenCalledTimes(3);
 });

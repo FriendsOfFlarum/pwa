@@ -24,10 +24,14 @@ use Flarum\Post\Post;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
+use FoF\PWA\NotificationBuilder;
+use FoF\PWA\NotificationKey;
+use FoF\PWA\NotificationMessage;
 use FoF\PWA\PushSender;
 use FoF\PWA\Tests\fixtures\TestBlueprint;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use Psr\Http\Message\ResponseInterface;
 
 class ReadPushedNotificationTest extends TestCase
 {
@@ -63,7 +67,7 @@ class ReadPushedNotificationTest extends TestCase
     #[Test]
     public function marks_the_notifications_about_the_subject_as_read(): void
     {
-        $response = $this->read(['type' => 'discussionRenamed', 'subjectId' => '1'], 2);
+        $response = $this->read($this->key(1), 2);
 
         $this->assertSame(204, $response->getStatusCode());
         // The other subject and the other user's notification are left alone.
@@ -77,80 +81,139 @@ class ReadPushedNotificationTest extends TestCase
         $readAt = '2026-01-01 00:00:00';
         Notification::query()->whereIn('id', [1, 2])->update(['read_at' => $readAt]);
 
-        $this->assertSame(204, $this->read(['type' => 'discussionRenamed', 'subjectId' => '1'], 2)->getStatusCode());
+        $this->assertSame(204, $this->read($this->key(1), 2)->getStatusCode());
         $this->assertSame($readAt, Notification::query()->find(1)->read_at->toDateTimeString());
     }
 
     #[Test]
-    #[DataProvider('unmatched')]
-    public function marks_nothing_without_a_match(array $body): void
+    public function marks_nothing_without_a_match(): void
     {
-        $this->assertSame(204, $this->read($body, 2)->getStatusCode());
+        $this->assertSame(204, $this->read($this->key(1, type: 'postLiked'), 2)->getStatusCode());
+        $this->assertSame(204, $this->read($this->key(99), 2)->getStatusCode());
         $this->assertSame([1, 2, 3, 4], $this->unread());
     }
 
-    public static function unmatched(): array
+    #[Test]
+    public function a_key_for_another_user_is_refused(): void
     {
+        $this->assertSame(403, $this->read($this->key(1, 3), 2)->getStatusCode());
+        $this->assertSame([1, 2, 3, 4], $this->unread());
+    }
+
+    #[Test]
+    #[DataProvider('forged')]
+    public function a_key_the_forum_did_not_make_is_refused(mixed $key): void
+    {
+        $this->assertSame(403, $this->read($key, 2)->getStatusCode());
+        $this->assertSame([], $this->listRead([$key]));
+        $this->assertSame([1, 2, 3, 4], $this->unread());
+    }
+
+    public static function forged(): array
+    {
+        $signature = str_repeat('0', 32);
+
         return [
-            'nothing given'   => [[]],
-            'another type'    => [['type' => 'postLiked', 'subjectId' => '1']],
-            'another subject' => [['type' => 'discussionRenamed', 'subjectId' => '99']],
-            'arrays'          => [['type' => ['discussionRenamed'], 'subjectId' => ['1']]],
-            'not an id'       => [['type' => 'discussionRenamed', 'subjectId' => '1 or 1=1']],
+            'nothing given'   => [null],
+            'unsigned'        => ['discussionRenamed-1'],
+            'wrong signature' => ["discussionRenamed-1-$signature"],
+            'out of range'    => ["discussionRenamed-2147483648-$signature"],
+            'array'           => [['discussionRenamed-1']],
         ];
+    }
+
+    #[Test]
+    public function a_signature_only_fits_its_own_notification(): void
+    {
+        $signature = substr($this->key(1), -32);
+
+        $this->assertSame(403, $this->read("discussionRenamed-2-$signature", 2)->getStatusCode());
+        $this->assertSame([1, 2, 3, 4], $this->unread());
+    }
+
+    #[Test]
+    public function no_key_is_valid_without_a_secret(): void
+    {
+        $this->setting('fof-pwa.vapid.private', '');
+
+        $this->assertSame(403, $this->read($this->key(1), 2)->getStatusCode());
+    }
+
+    #[Test]
+    public function an_id_beyond_the_column_matches_nothing(): void
+    {
+        foreach (['2147483648', '99999999999999999999'] as $id) {
+            $this->assertContains($this->read($this->key($id), 2)->getStatusCode(), [204, 403]);
+            $this->assertSame([], $this->listRead([$this->key($id)]));
+        }
     }
 
     #[Test]
     public function guests_are_refused(): void
     {
-        $this->assertContains($this->read(['type' => 'discussionRenamed', 'subjectId' => '1'])->getStatusCode(), [400, 401, 403]);
+        $key = $this->key(1);
+        // Without a token, core refuses the request before it gets to the controller.
+        $request = $this->requestWithCsrfToken($this->request('POST', '/api/pwa/notifications/read', ['json' => ['key' => $key]]));
+
+        $this->assertSame(401, $this->send($request)->getStatusCode());
         $this->assertSame([1, 2, 3, 4], $this->unread());
     }
 
     #[Test]
     public function lists_when_the_shown_pushes_were_read(): void
     {
-        $this->app();
+        [$one, $two] = [$this->key(1), $this->key(2)];
         $readAt = Carbon::parse('2026-01-02 03:04:05');
-        Notification::query()->whereIn('id', [1, 3])->update(['read_at' => $readAt]);
+        Notification::query()->where('id', 3)->update(['read_at' => $readAt]);
 
-        // One of the two about the first subject is still unread, so that push stays. Another user's
-        // unread one doesn't matter, nor does one without a record count as read.
+        // Another user's notification doesn't matter, nor does one without a record count as read.
         $this->assertSame(
-            ['discussionRenamed-2' => $readAt->getTimestamp()],
-            $this->listRead(['discussionRenamed-1', 'discussionRenamed-2', 'discussionRenamed-2', 'discussionRenamed-99', 'postLiked-2'])
+            [$two => $readAt->getTimestamp()],
+            $this->listRead([$one, $two, $two, $this->key(99), $this->key(2, type: 'postLiked'), $this->key(2, 3)])
         );
+    }
 
-        Notification::query()->where('id', 2)->update(['read_at' => $readAt->clone()->addMinute()]);
+    #[Test]
+    public function a_newer_unread_notification_does_not_keep_the_read_ones(): void
+    {
+        $key = $this->key(1);
+        $readAt = Carbon::parse('2026-01-02 03:04:05');
+        Notification::query()->where('id', 1)->update(['read_at' => $readAt]);
 
-        $this->assertSame(['discussionRenamed-1' => $readAt->getTimestamp() + 60], $this->listRead(['discussionRenamed-1']));
+        // The one with id 2 is unread. Its push was sent after this time, so the device keeps it.
+        $this->assertSame([$key => $readAt->getTimestamp()], $this->listRead([$key]));
     }
 
     #[Test]
     public function a_withdrawn_notification_covers_the_push_sent_for_it(): void
     {
-        $this->app();
+        $key = $this->key(7);
         $createdAt = Carbon::parse('2026-01-02 03:04:05');
         Notification::query()->insert(['is_deleted' => true, 'created_at' => $createdAt] + $this->notification(5, 2, 7, 1));
 
-        $time = $this->listRead(['discussionRenamed-7'])['discussionRenamed-7'];
+        $time = $this->listRead([$key])[$key];
 
         $this->assertGreaterThan($createdAt->getTimestamp(), $time);
-        $this->assertLessThan($createdAt->clone()->addDay()->getTimestamp(), $time);
+        $this->assertLessThanOrEqual($createdAt->getTimestamp() + 300, $time);
+
+        // Which of the two the push was about isn't known.
+        Notification::query()->insert(['created_at' => $createdAt->clone()->addMinute()] + $this->notification(6, 2, 7, 3));
+
+        $this->assertSame([], $this->listRead([$key]));
     }
 
     #[Test]
     public function lists_nothing_for_odd_keys(): void
     {
         $this->assertSame([], $this->listRead([]));
-        $this->assertSame([], $this->listRead(['nonsense', '-1', 'discussionRenamed-', ['discussionRenamed-1'], 'discussionRenamed-99999999999999999999']));
-        $this->assertSame([], $this->listRead('discussionRenamed-1'));
+        $this->assertSame([], $this->listRead(['nonsense', '-1', 'discussionRenamed-', [$this->key(1)]]));
+        $this->assertSame([], $this->listRead($this->key(1)));
     }
 
     #[Test]
     public function guests_cannot_list(): void
     {
-        $response = $this->send($this->request('GET', '/api/pwa/notifications/read')->withQueryParams(['keys' => ['discussionRenamed-1']]));
+        $response = $this->send($this->request('GET', '/api/pwa/notifications/read')->withQueryParams(['keys' => [$this->key(1)]]));
 
         $this->assertSame(401, $response->getStatusCode());
     }
@@ -170,10 +233,27 @@ class ReadPushedNotificationTest extends TestCase
         $link = $payload['link'];
 
         $this->assertStringStartsWith('/d/1', parse_url($link, PHP_URL_PATH));
-        $this->assertSame('pushNotification=discussionRenamed-1', parse_url($link, PHP_URL_QUERY));
-        $this->assertSame('discussionRenamed-1', $payload['notification']);
+        $this->assertSame('pushNotification='.$this->key(1), parse_url($link, PHP_URL_QUERY));
+        $this->assertSame($this->key(1), $payload['notification']);
         $this->assertEqualsWithDelta(time(), $payload['sentAt'], 5);
         $this->assertStringEndsWith('/api/pwa/notifications/read', $payload['readUrl']);
+    }
+
+    #[Test]
+    public function the_push_link_keeps_its_query_and_fragment(): void
+    {
+        $this->app()->getContainer()->instance(NotificationBuilder::class, $builder = $this->createStub(NotificationBuilder::class));
+        $builder->method('build')->willReturn(new NotificationMessage('Title', 'Body', 'https://forum.test/d/1?a=b#end'));
+        $blueprint = new class() extends TestBlueprint implements AlertableInterface {
+            public function getSubject(): ?AbstractModel
+            {
+                return Discussion::query()->find(1);
+            }
+        };
+
+        $payload = $this->payload($blueprint);
+
+        $this->assertSame("https://forum.test/d/1?a=b&pushNotification={$payload['notification']}#end", $payload['link']);
     }
 
     #[Test]
@@ -214,12 +294,19 @@ class ReadPushedNotificationTest extends TestCase
         return json_decode($response->getBody()->getContents(), true)['read'];
     }
 
-    private function read(array $body, ?int $userId = null)
+    private function key(int|string $subjectId, int $userId = 2, string $type = 'discussionRenamed'): string
     {
-        return $this->send($this->request('POST', '/api/pwa/notifications/read', array_filter([
+        $keys = $this->app()->getContainer()->make(NotificationKey::class);
+
+        return $keys->make(User::query()->find($userId), $type, $subjectId);
+    }
+
+    private function read(mixed $key, int $userId): ResponseInterface
+    {
+        return $this->send($this->request('POST', '/api/pwa/notifications/read', [
             'authenticatedAs' => $userId,
-            'json'            => $body,
-        ], fn ($value) => $value !== null)));
+            'json'            => ['key' => $key],
+        ]));
     }
 
     /**
