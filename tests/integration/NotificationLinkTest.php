@@ -36,7 +36,7 @@ class NotificationLinkTest extends TestCase
     #[Test]
     public function new_post_in_a_discussion_links_to_the_post(): void
     {
-        $this->assertLink('/d/1/739', new class($this->discussion(1), $this->post(1, 739)) extends DiscussionBlueprint {
+        $this->assertLink('/d/1/739', new class($this->discussion(1), $this->post(1, 739)) extends LinkedDiscussionBlueprint {
             public function __construct(Discussion $discussion, public Post $post)
             {
                 parent::__construct($discussion);
@@ -47,7 +47,7 @@ class NotificationLinkTest extends TestCase
     #[Test]
     public function discussion_without_a_post_links_to_the_discussion(): void
     {
-        $this->assertLink('/d/1', new DiscussionBlueprint($this->discussion(1)));
+        $this->assertLink('/d/1', new LinkedDiscussionBlueprint($this->discussion(1)));
     }
 
     #[Test]
@@ -76,7 +76,7 @@ class NotificationLinkTest extends TestCase
     #[Test]
     public function new_post_without_a_number_links_to_the_discussion(): void
     {
-        $this->assertLink('/d/1', new class($this->discussion(1), $this->post(1, null)) extends DiscussionBlueprint {
+        $this->assertLink('/d/1', new class($this->discussion(1), $this->post(1, null)) extends LinkedDiscussionBlueprint {
             public function __construct(Discussion $discussion, public Post $post)
             {
                 parent::__construct($discussion);
@@ -147,7 +147,7 @@ abstract class LinkBlueprint implements BlueprintInterface, MailableInterface
     }
 }
 
-class DiscussionBlueprint extends LinkBlueprint
+class LinkedDiscussionBlueprint extends LinkBlueprint
 {
     public function __construct(private Discussion $discussion)
     {

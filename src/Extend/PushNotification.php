@@ -30,7 +30,9 @@ class PushNotification implements ExtenderInterface
      *
      * The callback receives the blueprint and the recipient, and returns an absolute URL,
      * or null to leave it to the callback registered before it, and finally to the default:
-     * the notification's user, discussion or post, or else the forum's home page.
+     * the notification's user, discussion or post, or else the forum's home page. For a
+     * notification about a discussion or post, a post in the blueprint's public `$reply`
+     * or `$post` property comes first.
      * It can be an invokable class, resolved through the container when called.
      *
      * @template T of BlueprintInterface
