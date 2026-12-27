@@ -50,6 +50,29 @@ return [
 
 `FoF\PWA\Extend\Manifest::modify()` still works, but is deprecated in favour of `Extend\Theme::manifest()`.
 
+### Choosing what a push notification opens
+
+A web push notification opens its notification's user, discussion or post, and the forum's home page for anything else. If your extension's notifications are about something else, or should open another page, set their link in your `extend.php`:
+
+```php
+use Flarum\Extend;
+use Flarum\Http\UrlGenerator;
+use Flarum\User\User;
+use FoF\PWA\Extend\PushNotification;
+
+return [
+    (new Extend\Conditional())
+        ->whenExtensionEnabled('fof-pwa', fn () => [
+            (new PushNotification())
+                ->link(EventReminderBlueprint::class, function (EventReminderBlueprint $blueprint, User $recipient): ?string {
+                    return resolve(UrlGenerator::class)->to('forum')->route('acme.event', ['id' => $blueprint->event->id]);
+                }),
+        ]),
+];
+```
+
+The callback returns an absolute URL, or `null` for the default. It can also be the name of an invokable class. Notifications sent through Firebase carry no link. Add `fof/pwa` to your extension's `optional-dependencies`.
+
 ## Credit
 
 - [Billy Wilcosky](https://discuss.flarum.org/d/21487-pwa-progressive-web-app) – for starting PWA support for Flarum.

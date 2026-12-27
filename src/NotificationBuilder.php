@@ -30,11 +30,24 @@ class NotificationBuilder
         "Flarum\Notification\DiscussionRenamedBlueprint",
     ];
 
+    /** @var array<class-string<BlueprintInterface>, list<callable>> */
+    protected array $links = [];
+
     public function __construct(
         protected TranslatorInterface $translator,
         protected UrlGenerator $url,
         protected SettingsRepositoryInterface $settings,
     ) {
+    }
+
+    /**
+     * @param class-string<BlueprintInterface> $blueprintClass
+     *
+     * @internal Use FoF\PWA\Extend\PushNotification::link().
+     */
+    public function addLink(string $blueprintClass, callable $callback): void
+    {
+        $this->links[$blueprintClass][] = $callback;
     }
 
     public function supports(string $blueprintClass): bool
@@ -55,7 +68,7 @@ class NotificationBuilder
             return new NotificationMessage(
                 $this->getTitle($blueprint),
                 $this->getBody($blueprint, $recipient),
-                $this->getUrl($blueprint),
+                $this->getCustomUrl($blueprint, $recipient) ?? $this->getUrl($blueprint),
             );
         } finally {
             $this->translator->setLocale($previousLocale);
@@ -110,6 +123,17 @@ class NotificationBuilder
         return $relevantPost instanceof CommentPost
             ? $relevantPost->formatContentFor($recipient)
             : '';
+    }
+
+    protected function getCustomUrl(BlueprintInterface $blueprint, User $recipient): ?string
+    {
+        foreach (array_reverse($this->links[$blueprint::class] ?? []) as $callback) {
+            if ($url = $callback($blueprint, $recipient)) {
+                return $url;
+            }
+        }
+
+        return null;
     }
 
     protected function getUrl(BlueprintInterface $blueprint): string
