@@ -23,6 +23,7 @@ use FoF\PWA\Tests\fixtures\FakeWebPush;
 use FoF\PWA\Tests\fixtures\TestBlueprint;
 use Illuminate\Contracts\Filesystem\Factory;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Support\Arr;
 use Minishlink\WebPush\WebPush;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -178,47 +179,59 @@ class PushSenderTest extends TestCase
     }
 
     #[Test]
-    public function a_queued_push_says_when_its_notification_was_raised(): void
+    public function a_queued_push_says_when_its_notification_was_raised_and_sent(): void
     {
-        $this->prepareDatabase(['push_subscriptions' => [$this->subscription(1, 1, self::ENDPOINT)]]);
-        $this->app();
+        $raisedAt = Carbon::parse('2026-01-01 00:00:00');
 
-        Carbon::setTestNow('2026-01-01 00:00:00');
-
-        try {
-            $job = serialize(new SendPushNotificationsJob(new TestBlueprint(), [1]));
-            Carbon::setTestNow('2026-01-01 00:10:00');
-
-            $this->assertSame(Carbon::parse('2026-01-01 00:00:00')->getTimestamp(), $this->raisedAt(unserialize($job)));
-        } finally {
-            Carbon::setTestNow();
-        }
+        $this->assertSame(
+            ['raisedAt' => $raisedAt->getTimestamp(), 'sentAt' => $raisedAt->getTimestamp() + 600],
+            $this->timesOfPushQueued($raisedAt, fn (SendPushNotificationsJob $job) => unserialize(serialize($job)))
+        );
     }
 
     #[Test]
     public function a_push_queued_before_the_update_is_still_sent(): void
     {
-        $this->prepareDatabase(['push_subscriptions' => [$this->subscription(1, 1, self::ENDPOINT)]]);
-        $this->app();
+        $queuedAt = Carbon::parse('2026-01-01 00:00:00');
 
-        $values = (new SendPushNotificationsJob(new TestBlueprint(), [1]))->__serialize();
-        unset($values["\0".SendPushNotificationsJob::class."\0raisedAt"]);
-        $job = (new ReflectionClass(SendPushNotificationsJob::class))->newInstanceWithoutConstructor();
-        $job->__unserialize($values);
+        $times = $this->timesOfPushQueued($queuedAt, function (SendPushNotificationsJob $job) {
+            $values = $job->__serialize();
+            $raisedAt = "\0".SendPushNotificationsJob::class."\0raisedAt";
+            $this->assertArrayHasKey($raisedAt, $values);
+            unset($values[$raisedAt]);
 
-        $this->assertEqualsWithDelta(time(), $this->raisedAt($job), 5);
+            $job = (new ReflectionClass(SendPushNotificationsJob::class))->newInstanceWithoutConstructor();
+            $job->__unserialize($values);
+
+            return $job;
+        });
+
+        // When it was raised isn't known.
+        $this->assertSame(['raisedAt' => $queuedAt->getTimestamp() + 600, 'sentAt' => $queuedAt->getTimestamp() + 600], $times);
     }
 
-    private function raisedAt(SendPushNotificationsJob $job): int
+    /**
+     * @param callable(SendPushNotificationsJob): SendPushNotificationsJob $throughQueue
+     */
+    private function timesOfPushQueued(Carbon $queuedAt, callable $throughQueue): array
     {
+        $this->prepareDatabase(['push_subscriptions' => [$this->subscription(1, 1, self::ENDPOINT)]]);
         $container = $this->app()->getContainer();
         $sender = $container->make(TestablePushSender::class);
         $sender->webPush = new FakeWebPush();
         $sender->content = 'Content';
 
-        $job->handle($sender, $container->make(FirebasePushSender::class));
+        try {
+            Carbon::setTestNow($queuedAt);
+            $job = $throughQueue(new SendPushNotificationsJob(new TestBlueprint(), [1]));
 
-        return json_decode($sender->webPush->payloads[self::ENDPOINT], true)['raisedAt'];
+            Carbon::setTestNow($queuedAt->clone()->addMinutes(10));
+            $job->handle($sender, $container->make(FirebasePushSender::class));
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        return Arr::only(json_decode($sender->webPush->payloads[self::ENDPOINT], true), ['raisedAt', 'sentAt']);
     }
 
     private function subscription(int $id, int $userId, string $endpoint): array

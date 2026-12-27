@@ -3,6 +3,19 @@ declare const self: ServiceWorkerGlobalScope;
 // The forum answers for up to 100 at a time.
 const BATCH = 50;
 
+interface Read {
+  readAt: number;
+  unread: boolean;
+}
+
+/**
+ * The forum notification may have been read while its push was still waiting to be sent, but so may
+ * an earlier one about the same subject. Then an unread one says that the push is about that one.
+ * The times are in seconds, so a read in the same one as the push may also have come first.
+ */
+const isDone = ({ raisedAt, sentAt }: { raisedAt: number; sentAt: number }, read?: Read): boolean =>
+  !!read && (read.readAt > sentAt || (read.readAt >= raisedAt && !read.unread));
+
 /**
  * Remove the notifications on this device that were read on the forum.
  * Without an answer from the forum, all of them stay.
@@ -13,16 +26,17 @@ const BATCH = 50;
  */
 export async function removeReadNotifications(): Promise<boolean> {
   try {
-    const shown = (await self.registration.getNotifications()).filter(({ data }) => data?.notification && data.readUrl && data.raisedAt);
+    const shown = (await self.registration.getNotifications()).filter(
+      ({ data }) => data?.notification && data.readUrl && data.raisedAt && data.sentAt
+    );
 
     if (!shown.length) return false;
 
     const keys = [...new Set<string>(shown.map(({ data }) => data.notification))];
     const batches = Array.from({ length: Math.ceil(keys.length / BATCH) }, (_, i) => keys.slice(i * BATCH, (i + 1) * BATCH));
-    const read: Record<string, number> = Object.assign({}, ...(await Promise.all(batches.map((batch) => fetchRead(shown[0].data.readUrl, batch)))));
+    const read: Record<string, Read> = Object.assign({}, ...(await Promise.all(batches.map((batch) => fetchRead(shown[0].data.readUrl, batch)))));
 
-    // One read before the push was raised is an earlier one about the same subject.
-    const done = shown.filter(({ data }) => read[data.notification] >= data.raisedAt);
+    const done = shown.filter(({ data }) => isDone(data, read[data.notification]));
 
     done.forEach((notification) => notification.close());
 
@@ -32,7 +46,7 @@ export async function removeReadNotifications(): Promise<boolean> {
   }
 }
 
-async function fetchRead(readUrl: string, keys: string[]): Promise<Record<string, number>> {
+async function fetchRead(readUrl: string, keys: string[]): Promise<Record<string, Read>> {
   const url = new URL(readUrl);
   keys.forEach((key) => url.searchParams.append('keys[]', key));
 
@@ -45,5 +59,5 @@ async function fetchRead(readUrl: string, keys: string[]): Promise<Record<string
 
   if (!response.ok) throw new Error(`The forum answered ${response.status}`);
 
-  return ((await response.json()) as { read: Record<string, number> }).read;
+  return ((await response.json()) as { read: Record<string, Read> }).read;
 }

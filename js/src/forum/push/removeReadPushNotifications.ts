@@ -2,7 +2,7 @@ import app from 'flarum/forum/app';
 import { extend } from 'flarum/common/extend';
 import Notification from 'flarum/common/models/Notification';
 import NotificationListState from 'flarum/forum/states/NotificationListState';
-import { getServiceWorkerRegistration, supportsWebPush } from './utils';
+import messageServiceWorker from './messageServiceWorker';
 
 const MIN_INTERVAL = 30_000;
 
@@ -12,18 +12,16 @@ let lastRequest = -Infinity;
  * Have the service worker remove this device's push notifications that were read on the forum.
  */
 export function requestRemoval(): void {
-  // In the background, wait until it is brought to the front.
-  if (document.visibilityState !== 'visible') return;
+  // In the background, wait until it is brought to the front, and then don't wait any longer.
+  if (document.visibilityState !== 'visible') {
+    lastRequest = -Infinity;
+    return;
+  }
 
-  if (!app.session?.user || !supportsWebPush() || window.Notification.permission !== 'granted') return;
+  if (!app.session?.user) return;
 
   lastRequest = Date.now();
-
-  // Deferred so that reading navigator.serviceWorker, which can throw, rejects into the catch below.
-  void Promise.resolve()
-    .then(getServiceWorkerRegistration)
-    .then((registration) => registration?.active?.postMessage({ type: 'fof-pwa.removeReadNotifications' }))
-    .catch(() => {});
+  messageServiceWorker('fof-pwa.removeReadNotifications');
 }
 
 /**

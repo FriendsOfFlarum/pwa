@@ -50,7 +50,8 @@ class PushSender
      */
     public function notify(BlueprintInterface $blueprint, array $userIds = [], ?int $raisedAt = null): void
     {
-        $raisedAt ??= Carbon::now()->getTimestamp();
+        $sentAt = Carbon::now()->getTimestamp();
+        $times = ['raisedAt' => $raisedAt ?? $sentAt, 'sentAt' => $sentAt];
 
         // The groups are needed to check what each user may see in the post.
         $users = User::whereHas('pushSubscriptions')->with(['pushSubscriptions', 'groups'])->whereIn('id', $userIds)->get()->all();
@@ -68,7 +69,7 @@ class PushSender
                 continue;
             }
 
-            $payload = json_encode($this->getPayload($blueprint, $user) + ['raisedAt' => $raisedAt], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $payload = json_encode($this->getPayload($blueprint, $user) + $times, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
             foreach ($user->pushSubscriptions as $subscription) {
                 $subscriptions->push($subscription);

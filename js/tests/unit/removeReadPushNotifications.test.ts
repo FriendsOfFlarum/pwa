@@ -116,6 +116,27 @@ test('a forum in the background waits until it is shown', async () => {
   expect(postMessage).toHaveBeenCalledTimes(1);
 });
 
+test('one read just before leaving is asked about on coming back, however soon', async () => {
+  const comeBack = () => document.dispatchEvent(new Event('visibilitychange'));
+  comeBack();
+  let finish!: () => void;
+  saved = new Promise<void>((resolve) => (finish = resolve));
+  new NotificationModel().save();
+
+  wait(1_000);
+  visibility = 'hidden';
+  document.dispatchEvent(new Event('visibilitychange'));
+  finish();
+  await flush();
+  expect(postMessage).toHaveBeenCalledTimes(1);
+
+  wait(1_000);
+  visibility = 'visible';
+  comeBack();
+  await flush();
+  expect(postMessage).toHaveBeenCalledTimes(2);
+});
+
 test('it is not asked for guests, or where pushes are not shown', async () => {
   const comeBack = async () => {
     document.dispatchEvent(new Event('visibilitychange'));

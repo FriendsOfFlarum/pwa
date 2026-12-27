@@ -26,8 +26,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Says which of the push notifications a device still shows need no attention any more,
  * as their forum notifications were read, or withdrawn (an unliked post, say).
  *
- * Each comes with a time, as only pushes raised before it are done with: the forum may have
- * no notification for a later one about the same subject.
+ * Each comes with a time, as only earlier pushes are done with, and with whether there is an
+ * unread one about the same subject: the device has a push for that one too.
  *
  * One without a forum notification is not listed: the user may have turned those off for its type.
  */
@@ -63,36 +63,46 @@ class ListReadPushedNotificationsController implements RequestHandlerInterface
             }
         }
 
-        $query = Notification::query()
+        $rows = Notification::query()
             ->where('user_id', $actor->id)
             ->whereIn('type', array_unique($types))
             ->whereIn('subject_id', array_unique($subjectIds))
+            // As in the notification list. Someone who lost access must not learn what happened to the subject.
+            ->whereSubjectVisibleTo($actor)
             ->select('type', 'subject_id')
-            ->groupBy('type', 'subject_id');
+            ->selectRaw('MAX(read_at) AS last_read_at')
+            ->selectRaw('MAX(CASE WHEN is_deleted THEN created_at END) AS last_withdrawn_at')
+            ->selectRaw('MAX(CASE WHEN read_at IS NULL AND NOT is_deleted THEN 1 ELSE 0 END) AS has_unread')
+            ->groupBy('type', 'subject_id')
+            ->toBase()
+            ->get()
+            ->keyBy(fn ($row) => $row->type.'-'.$row->subject_id);
 
-        $readAt = $this->times($query->clone(), 'read_at');
-        // When it was withdrawn isn't recorded.
-        $withdrawn = $this->times($query->clone()->where('is_deleted', true), 'created_at');
-        $unread = $this->times($query->clone()->whereNull('read_at')->where('is_deleted', false), 'created_at');
+        $read = [];
 
-        $read = array_map(fn (string $name) => max(
-            $readAt[$name] ?? 0,
-            // That time is a guess, so an unread one may be what the push is about.
-            isset($withdrawn[$name]) && !isset($unread[$name]) ? $withdrawn[$name] + self::RAISE_DELAY : 0
-        ), $names);
+        foreach ($names as $key => $name) {
+            if (!$row = $rows->get($name)) {
+                continue;
+            }
 
-        return new JsonResponse(['read' => (object) array_filter($read)]);
+            $unread = (bool) $row->has_unread;
+            $readAt = $this->timestamp($row->last_read_at);
+
+            // When it was withdrawn isn't recorded, and an unread one may be what the push is about.
+            if ($row->last_withdrawn_at && !$unread) {
+                $readAt = max($readAt, $this->timestamp($row->last_withdrawn_at) + self::RAISE_DELAY);
+            }
+
+            if ($readAt) {
+                $read[$key] = ['readAt' => $readAt, 'unread' => $unread];
+            }
+        }
+
+        return new JsonResponse(['read' => (object) $read]);
     }
 
-    /**
-     * @param \Illuminate\Database\Eloquent\Builder<Notification> $query
-     *
-     * @return array<string, int> the latest time in the column, by type and subject
-     */
-    protected function times($query, string $column): array
+    protected function timestamp(?string $time): int
     {
-        return $query->selectRaw('MAX('.$query->getGrammar()->wrap($column).') AS latest')->toBase()->get()
-            ->mapWithKeys(fn ($row) => [$row->type.'-'.$row->subject_id => $row->latest ? Carbon::parse($row->latest)->getTimestamp() : 0])
-            ->all();
+        return $time ? Carbon::parse($time)->getTimestamp() : 0;
     }
 }

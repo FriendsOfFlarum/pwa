@@ -4,16 +4,24 @@ const READ_URL = 'https://forum.test/api/pwa/notifications/read';
 const calls: string[] = [];
 let shown: { data?: Record<string, unknown>; close: () => void }[] = [];
 const RAISED_AT = 1_800_000_000;
-let read: Record<string, number> = {};
+const SENT_AT = RAISED_AT + 60;
+let read: Record<string, { readAt: number; unread: boolean }> = {};
+const readAt = (time: number, unread = false) => ({ readAt: time, unread });
 
-const request = jest.fn(async (_url: URL, _options: RequestInit) => ({ ok: true, json: async () => ({ read }) }) as Response);
+// As the forum does, only answer for the ones asked about.
+const answer = (url: URL) => {
+  const asked = url.searchParams.getAll('keys[]');
+
+  return { ok: true, json: async () => ({ read: Object.fromEntries(Object.entries(read).filter(([key]) => asked.includes(key))) }) } as Response;
+};
+const request = jest.fn(async (url: URL, _options: RequestInit) => answer(url));
 
 const show = (data?: Record<string, unknown>) => {
   const notification = { data, close: () => void (shown = shown.filter((n) => n !== notification)) };
   shown.push(notification);
   return notification;
 };
-const pushed = (notification?: string, raisedAt = RAISED_AT) => show({ notification, readUrl: READ_URL, raisedAt });
+const pushed = (notification?: string) => show({ notification, readUrl: READ_URL, raisedAt: RAISED_AT, sentAt: SENT_AT });
 
 Object.assign(navigator, {
   setAppBadge: async (n: number) => void calls.push(`set ${n}`),
@@ -56,7 +64,7 @@ test('the forum has the ones read on it removed, and the rest stay', async () =>
   const unread = pushed('postMentioned-2');
   const withoutKey = pushed();
   const beforeTheUpdate = show();
-  read = { 'postLiked-1': RAISED_AT + 60 };
+  read = { 'postLiked-1': readAt(SENT_AT + 60) };
 
   await forumAsks();
 
@@ -70,11 +78,11 @@ test('the forum has the ones read on it removed, and the rest stay', async () =>
 
 test('a push that arrives during the request keeps its badge if the forum was left', async () => {
   pushed('postLiked-1');
-  read = { 'postLiked-1': RAISED_AT + 60 };
-  request.mockImplementationOnce(async () => {
+  read = { 'postLiked-1': readAt(SENT_AT + 60) };
+  request.mockImplementationOnce(async (url) => {
     visibility = 'hidden';
     await dispatch('push', { data: { json: () => ({ title: 'new' }) } });
-    return { ok: true, json: async () => ({ read }) } as Response;
+    return answer(url);
   });
 
   await forumAsks();
@@ -86,7 +94,7 @@ test('a push that arrives during the request keeps its badge if the forum was le
 test('many are asked about in batches, and one without an answer keeps them all', async () => {
   const keys = Array.from({ length: 120 }, (_, i) => `postLiked-${i}`);
   keys.forEach((key) => pushed(key));
-  read = Object.fromEntries(keys.map((key) => [key, RAISED_AT + 60]));
+  read = Object.fromEntries(keys.map((key) => [key, readAt(SENT_AT + 60)]));
 
   request.mockResolvedValueOnce({ ok: false } as Response);
   await forumAsks();
@@ -100,30 +108,49 @@ test('many are asked about in batches, and one without an answer keeps them all'
   expect(shown).toEqual([]);
 });
 
-test('one raised after the last read is new, and stays along with the badge', async () => {
-  const later = pushed('postLiked-1', RAISED_AT + 120);
-  read = { 'postLiked-1': RAISED_AT + 60 };
+test.each([
+  ['before the push was raised', RAISED_AT - 1, false, false],
+  ['while the push waited to be sent', RAISED_AT, false, true],
+  // That one is what the push is about.
+  ['while the push waited, with an unread one', RAISED_AT, true, false],
+  ['in the second the push was sent, with an unread one', SENT_AT, true, false],
+  // That one is newer than the push.
+  ['after the push was sent, with an unread one', SENT_AT + 1, true, true],
+])('one read %s', async (_when, time, unread, removed) => {
+  pushed('postLiked-1');
+  read = { 'postLiked-1': readAt(time, unread) };
 
   await forumAsks();
 
-  expect(shown).toEqual([later]);
-  expect(calls).toEqual([]);
+  expect(shown).toHaveLength(removed ? 0 : 1);
+  expect(calls).toEqual(removed ? ['clear'] : []);
+});
+
+test('leaving the forum counts the ones that arrived while it was on screen', async () => {
+  await dispatch('push', { data: { json: () => ({ title: 'a' }) } });
+  expect(calls).toEqual(['clear']);
+
+  visibility = 'hidden';
+  await dispatch('message', { data: { type: 'fof-pwa.syncAppBadge' } });
+
+  expect(calls).toEqual(['clear', 'set 1']);
+  expect(request).not.toHaveBeenCalled();
 });
 
 // The request would make the user look online.
 test('a push asks the forum nothing, and keeps what is needed to ask later', async () => {
   pushed('postLiked-1');
-  const payload = { title: 'a', notification: 'postLiked-2', readUrl: READ_URL, raisedAt: RAISED_AT };
+  const payload = { title: 'a', notification: 'postLiked-2', readUrl: READ_URL, raisedAt: RAISED_AT, sentAt: SENT_AT };
 
   await dispatch('push', { data: { json: () => payload } });
 
   expect(request).not.toHaveBeenCalled();
-  expect(shown[1].data).toMatchObject({ notification: 'postLiked-2', readUrl: READ_URL, raisedAt: RAISED_AT });
+  expect(shown[1].data).toMatchObject({ notification: 'postLiked-2', readUrl: READ_URL, raisedAt: RAISED_AT, sentAt: SENT_AT });
 });
 
 test('without an answer everything stays', async () => {
   pushed('postLiked-1');
-  read = { 'postLiked-1': RAISED_AT + 60 };
+  read = { 'postLiked-1': readAt(SENT_AT + 60) };
 
   request.mockResolvedValueOnce({ ok: false } as Response);
   await forumAsks();

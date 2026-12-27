@@ -25,11 +25,15 @@ use Flarum\Post\Post;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
+use FoF\PWA\FirebasePushSender;
+use FoF\PWA\Job\SendPushNotificationsJob;
 use FoF\PWA\NotificationBuilder;
 use FoF\PWA\NotificationKey;
 use FoF\PWA\NotificationMessage;
 use FoF\PWA\PushSender;
+use FoF\PWA\Tests\fixtures\FakeWebPush;
 use FoF\PWA\Tests\fixtures\TestBlueprint;
+use Minishlink\WebPush\WebPush;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
@@ -51,10 +55,12 @@ class ReadPushedNotificationTest extends TestCase
             Discussion::class => [
                 ['id' => 1, 'title' => 'One', 'created_at' => Carbon::now(), 'user_id' => 2, 'first_post_id' => 1, 'comment_count' => 1],
                 ['id' => 2, 'title' => 'Two', 'created_at' => Carbon::now(), 'user_id' => 2, 'first_post_id' => 2, 'comment_count' => 1],
+                ['id' => 7, 'title' => 'Seven', 'created_at' => Carbon::now(), 'user_id' => 1, 'first_post_id' => 7, 'comment_count' => 1],
             ],
             Post::class => [
                 ['id' => 1, 'number' => 1, 'discussion_id' => 1, 'created_at' => Carbon::now(), 'user_id' => 2, 'type' => 'comment', 'content' => '<t>One</t>'],
                 ['id' => 2, 'number' => 1, 'discussion_id' => 2, 'created_at' => Carbon::now(), 'user_id' => 2, 'type' => 'comment', 'content' => '<t>Two</t>'],
+                ['id' => 7, 'number' => 1, 'discussion_id' => 7, 'created_at' => Carbon::now(), 'user_id' => 1, 'type' => 'comment', 'content' => '<t>Seven</t>'],
             ],
             Notification::class => [
                 $this->notification(1, 2, 1, 1),
@@ -169,7 +175,7 @@ class ReadPushedNotificationTest extends TestCase
 
         // Another user's notification doesn't matter, nor does one without a record count as read.
         $this->assertSame(
-            [$two => $readAt->getTimestamp()],
+            [$two => ['readAt' => $readAt->getTimestamp(), 'unread' => false]],
             $this->listRead([$one, $two, $two, $this->key(99), $this->key(2, type: 'postLiked'), $this->key(2, 3)])
         );
     }
@@ -181,8 +187,45 @@ class ReadPushedNotificationTest extends TestCase
         $readAt = Carbon::parse('2026-01-02 03:04:05');
         Notification::query()->where('id', 1)->update(['read_at' => $readAt]);
 
-        // The one with id 2 is unread. Its push was raised after this time, so the device keeps it.
-        $this->assertSame([$key => $readAt->getTimestamp()], $this->listRead([$key]));
+        // The one with id 2 is unread. The device tells their pushes apart by when they were sent.
+        $this->assertSame([$key => ['readAt' => $readAt->getTimestamp(), 'unread' => true]], $this->listRead([$key]));
+    }
+
+    #[Test]
+    public function a_push_that_was_queued_during_a_read_can_be_told_from_a_read_one(): void
+    {
+        $this->setting('fof-pwa.vapid.public', 'test-public-key');
+        $this->setting('fof-pwa.vapid.private', 'test-private-key');
+        $this->prepareDatabase(['push_subscriptions' => [
+            ['id' => 1, 'user_id' => 2, 'endpoint' => 'https://fcm.googleapis.com/fcm/send/2', 'vapid_public_key' => 'test-public-key', 'keys' => '{}'],
+        ]]);
+        $container = $this->app()->getContainer();
+        $sender = $container->make(PublicPayloadPushSender::class);
+        $sender->webPush = new FakeWebPush();
+        $raisedAt = Carbon::now()->startOfSecond();
+
+        try {
+            Carbon::setTestNow($raisedAt);
+            $job = new SendPushNotificationsJob($this->renamed(), [2]);
+
+            // This reads the earlier ones, as the new one has no record yet.
+            Carbon::setTestNow($raisedAt->clone()->addMinute());
+            $this->read($this->key(1), 2);
+
+            Carbon::setTestNow($raisedAt->clone()->addMinutes(2));
+            Notification::query()->insert($this->notification(5, 2, 1, 1));
+            $job->handle($sender, $container->make(FirebasePushSender::class));
+
+            $push = json_decode(current($sender->webPush->payloads), true);
+            $read = $this->listRead([$push['notification']])[$push['notification']];
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $this->assertSame($raisedAt->getTimestamp(), $push['raisedAt']);
+        $this->assertSame($raisedAt->getTimestamp() + 60, $read['readAt']);
+        $this->assertSame($raisedAt->getTimestamp() + 120, $push['sentAt']);
+        $this->assertTrue($read['unread']);
     }
 
     #[Test]
@@ -192,13 +235,27 @@ class ReadPushedNotificationTest extends TestCase
         $createdAt = Carbon::parse('2026-01-02 03:04:05');
         Notification::query()->insert(['is_deleted' => true, 'created_at' => $createdAt] + $this->notification(5, 2, 7, 1));
 
-        $time = $this->listRead([$key])[$key];
+        $read = $this->listRead([$key])[$key];
 
-        $this->assertGreaterThan($createdAt->getTimestamp(), $time);
-        $this->assertLessThanOrEqual($createdAt->getTimestamp() + 60, $time);
+        $this->assertFalse($read['unread']);
+        $this->assertGreaterThan($createdAt->getTimestamp(), $read['readAt']);
+        $this->assertLessThanOrEqual($createdAt->getTimestamp() + 60, $read['readAt']);
 
         // Which of the two the push was about isn't known.
         Notification::query()->insert(['created_at' => $createdAt->clone()->addMinute()] + $this->notification(6, 2, 7, 3));
+
+        $this->assertSame([], $this->listRead([$key]));
+    }
+
+    #[Test]
+    public function nothing_is_said_about_a_subject_the_user_lost_access_to(): void
+    {
+        $key = $this->key(7);
+        Notification::query()->insert(['is_deleted' => true] + $this->notification(5, 2, 7, 1));
+        Notification::query()->insert(['read_at' => Carbon::now()] + $this->notification(6, 2, 7, 3));
+        $this->assertArrayHasKey($key, $this->listRead([$key]));
+
+        Discussion::query()->where('id', 7)->update(['is_private' => true]);
 
         $this->assertSame([], $this->listRead([$key]));
     }
@@ -223,14 +280,7 @@ class ReadPushedNotificationTest extends TestCase
     public function the_push_link_names_its_notification(): void
     {
         $this->app();
-        $post = new DiscussionRenamedPost();
-        $post->user_id = 1;
-        $post->content = ['Old', 'New'];
-        $post->number = 2;
-        $post->setRelation('user', User::query()->find(1));
-        $post->setRelation('discussion', Discussion::query()->find(1));
-
-        $payload = $this->payload(new DiscussionRenamedBlueprint($post));
+        $payload = $this->payload($this->renamed());
         $link = $payload['link'];
 
         $this->assertStringStartsWith('/d/1', parse_url($link, PHP_URL_PATH));
@@ -287,6 +337,18 @@ class ReadPushedNotificationTest extends TestCase
             $this->assertNull(parse_url($payload['link'], PHP_URL_QUERY));
             $this->assertArrayNotHasKey('notification', $payload);
         }
+    }
+
+    private function renamed(): DiscussionRenamedBlueprint
+    {
+        $post = new DiscussionRenamedPost();
+        $post->user_id = 1;
+        $post->content = ['Old', 'New'];
+        $post->number = 2;
+        $post->setRelation('user', User::query()->find(1));
+        $post->setRelation('discussion', Discussion::query()->find(1));
+
+        return new DiscussionRenamedBlueprint($post);
     }
 
     private function base(): string
@@ -362,6 +424,13 @@ class ReadPushedNotificationTest extends TestCase
 
 class PublicPayloadPushSender extends PushSender
 {
+    public WebPush $webPush;
+
+    protected function newWebPush(array $auth, array $options): WebPush
+    {
+        return $this->webPush;
+    }
+
     public function payload(BlueprintInterface $blueprint): array
     {
         return $this->getPayload($blueprint, User::query()->find(2));
