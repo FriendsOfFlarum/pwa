@@ -18,6 +18,7 @@ use ErrorException;
 use Exception;
 use Flarum\Forum\Branding\Branding;
 use Flarum\Http\UrlGenerator;
+use Flarum\Notification\AlertableInterface;
 use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
@@ -37,15 +38,21 @@ class PushSender
         protected UrlGenerator $url,
         protected NotificationBuilder $notifications,
         protected Branding $branding,
+        protected NotificationKey $keys,
     ) {
     }
 
     /**
+     * @param int|null $raisedAt when the notification was raised, if that was earlier
+     *
      * @throws ErrorException
      * @throws Exception
      */
-    public function notify(BlueprintInterface $blueprint, array $userIds = []): void
+    public function notify(BlueprintInterface $blueprint, array $userIds = [], ?int $raisedAt = null): void
     {
+        $sentAt = Carbon::now()->getTimestamp();
+        $times = ['raisedAt' => $raisedAt ?? $sentAt, 'sentAt' => $sentAt];
+
         // The groups are needed to check what each user may see in the post.
         $users = User::whereHas('pushSubscriptions')->with(['pushSubscriptions', 'groups'])->whereIn('id', $userIds)->get()->all();
 
@@ -62,7 +69,7 @@ class PushSender
                 continue;
             }
 
-            $payload = json_encode($this->getPayload($blueprint, $user), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $payload = json_encode($this->getPayload($blueprint, $user) + $times, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
             foreach ($user->pushSubscriptions as $subscription) {
                 $subscriptions->push($subscription);
@@ -170,6 +177,19 @@ class PushSender
             'link'    => $message->url(),
         ];
 
+        if ($key = $this->getNotificationKey($blueprint, $recipient)) {
+            // For the device to remove the push once the notification was read elsewhere.
+            $payload['notification'] = $key;
+            $payload['readUrl'] = $this->url->to('api')->route('fof-pwa.notifications.read.index');
+
+            // For the forum to mark the notification as read when the push is opened.
+            if ($this->isForumUrl($payload['link'])) {
+                $parts = explode('#', $payload['link'], 2);
+                $parts[0] .= (str_contains($parts[0], '?') ? '&' : '?').http_build_query(['pushNotification' => $key]);
+                $payload['link'] = implode('#', $parts);
+            }
+        }
+
         // Without an uploaded favicon, core's comes from the app icon.
         $favicon = $this->branding->faviconUrl();
 
@@ -182,6 +202,31 @@ class PushSender
         }
 
         return $payload;
+    }
+
+    /**
+     * Extensions can link a push to another site, which must not get the key.
+     */
+    protected function isForumUrl(?string $url): bool
+    {
+        $base = $this->url->to('forum')->base();
+
+        return $url !== null && str_starts_with($url, $base) && in_array($url[strlen($base)] ?? '', ['', '/', '?', '#'], true);
+    }
+
+    /**
+     * Names the notification in the recipient's list that a push is about.
+     */
+    protected function getNotificationKey(BlueprintInterface $blueprint, User $recipient): ?string
+    {
+        $subjectId = $blueprint->getSubject()?->getAttribute('id');
+
+        // Only alerts are in the notification list.
+        if ($subjectId === null || !$blueprint instanceof AlertableInterface) {
+            return null;
+        }
+
+        return $this->keys->make($recipient, $blueprint::getType(), $subjectId);
     }
 
     protected function log(string $message): void

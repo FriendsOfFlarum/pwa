@@ -1,5 +1,9 @@
-import { jest, beforeEach, afterEach, test, expect } from '@jest/globals';
-import clearAppBadge from '../../src/forum/push/clearAppBadge';
+import { jest, beforeAll, beforeEach, afterEach, test, expect } from '@jest/globals';
+
+const messageServiceWorker = jest.fn();
+jest.unstable_mockModule(`${process.cwd()}/src/forum/push/messageServiceWorker`, () => ({ default: messageServiceWorker }));
+
+let clearAppBadge: () => void;
 
 const clear = jest.fn(async () => {});
 let visibility: DocumentVisibilityState = 'visible';
@@ -12,8 +16,13 @@ const changeVisibility = (state: DocumentVisibilityState) => {
   document.dispatchEvent(new Event('visibilitychange'));
 };
 
+beforeAll(async () => {
+  clearAppBadge = (await import(`${process.cwd()}/src/forum/push/clearAppBadge`)).default;
+});
+
 beforeEach(() => {
   clear.mockClear();
+  messageServiceWorker.mockClear();
   visibility = 'visible';
   jest.spyOn(document, 'addEventListener');
 });
@@ -43,4 +52,16 @@ test('a forum opened in the background leaves the badge until it is shown', () =
 
   changeVisibility('visible');
   expect(clear).toHaveBeenCalledTimes(1);
+});
+
+test('leaving the forum has the worker count the notifications still shown', () => {
+  clearAppBadge();
+  expect(messageServiceWorker).not.toHaveBeenCalled();
+
+  changeVisibility('hidden');
+  expect(messageServiceWorker).toHaveBeenCalledTimes(1);
+  expect(messageServiceWorker).toHaveBeenCalledWith('fof-pwa.syncAppBadge');
+
+  changeVisibility('visible');
+  expect(messageServiceWorker).toHaveBeenCalledTimes(1);
 });

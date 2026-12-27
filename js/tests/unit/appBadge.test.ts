@@ -10,9 +10,11 @@ const setAppBadge = jest.fn(async (n: number) => void calls.push(`set ${n}`));
 const clearAppBadge = jest.fn(async () => void calls.push('clear'));
 
 Object.assign(navigator, { setAppBadge, clearAppBadge });
+let windows: { url: string; visibilityState: string }[] = [];
 Object.assign(self, {
-  clients: { openWindow },
+  clients: { openWindow, matchAll: async () => windows },
   registration: {
+    scope: 'https://forum.test/community/',
     showNotification: async (title: string, options: NotificationOptions) => {
       const notification = {
         title,
@@ -47,6 +49,7 @@ beforeAll(async () => {
 beforeEach(() => {
   calls.length = 0;
   shown = [];
+  windows = [];
   getNotifications.mockClear();
   openWindow.mockClear();
 });
@@ -57,6 +60,20 @@ test('each push shows its notification, then the badge counts the ones shown', a
   await push('c');
 
   expect(calls).toEqual(['show a', 'set 1', 'show b', 'set 2', 'show c', 'set 3']);
+});
+
+test('there is no badge while the forum is on screen', async () => {
+  windows = [{ url: 'https://forum.test/community/d/1', visibilityState: 'visible' }];
+  await push('a');
+
+  windows[0].visibilityState = 'hidden';
+  await push('b');
+
+  // Another site on the same host.
+  windows = [{ url: 'https://forum.test/blog', visibilityState: 'visible' }];
+  await push('c');
+
+  expect(calls).toEqual(['show a', 'clear', 'show b', 'set 2', 'show c', 'set 3']);
 });
 
 test('clicking a notification opens it and takes it off the badge', async () => {

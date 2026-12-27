@@ -5,6 +5,7 @@ const src = (path: string) => `${process.cwd()}/src/forum/${path}`;
 
 const beforeMounts: (() => unknown)[] = [];
 const showOptInAlert = jest.fn();
+const markOpenedNotificationAsRead = jest.fn();
 const registration = {} as ServiceWorkerRegistration;
 const getServiceWorkerRegistration = jest.fn<() => Promise<ServiceWorkerRegistration | undefined>>(async () => registration);
 const syncPushSubscription = jest.fn(async () => {});
@@ -20,6 +21,8 @@ jest.unstable_mockModule('flarum/forum/app', () => ({
 jest.unstable_mockModule(src('extend'), () => ({ default: [] }));
 jest.unstable_mockModule(src('push/addPushNotifications'), () => ({ default: () => {} }));
 jest.unstable_mockModule(src('push/clearAppBadge'), () => ({ default: () => {} }));
+jest.unstable_mockModule(src('push/markOpenedNotificationAsRead'), () => ({ default: markOpenedNotificationAsRead }));
+jest.unstable_mockModule(src('push/removeReadPushNotifications'), () => ({ default: () => {} }));
 jest.unstable_mockModule(src('push/showOptInAlert'), () => ({ default: showOptInAlert }));
 jest.unstable_mockModule(src('push/subscription'), () => ({ syncPushSubscription }));
 jest.unstable_mockModule(src('push/utils'), () => ({
@@ -50,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   showOptInAlert.mockReset();
+  markOpenedNotificationAsRead.mockReset();
   getServiceWorkerRegistration.mockClear();
   syncPushSubscription.mockClear();
 });
@@ -62,6 +66,18 @@ test('failed optional chunks are logged and the push setup still runs', async ()
   expect(syncPushSubscription).toHaveBeenCalledWith(registration);
   expect(console.error).toHaveBeenCalledTimes(2);
   expect(console.error).toHaveBeenCalledWith(expect.any(String), chunkFailure);
+});
+
+test('a failure to mark the opened notification as read does not stop the forum mounting', async () => {
+  markOpenedNotificationAsRead.mockImplementation(() => {
+    throw new DOMException('The operation is insecure.', 'SecurityError');
+  });
+
+  expect(() => beforeMounts.forEach((callback) => callback())).not.toThrow();
+  await flush();
+
+  expect(markOpenedNotificationAsRead).toHaveBeenCalledTimes(1);
+  expect(showOptInAlert).toHaveBeenCalledTimes(1);
 });
 
 test('a failing opt-in alert does not stop the forum mounting', async () => {

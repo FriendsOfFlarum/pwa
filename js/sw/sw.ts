@@ -1,4 +1,5 @@
 import { syncAppBadge } from './appBadge';
+import { removeReadNotifications } from './removeReadNotifications';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -8,6 +9,10 @@ interface PushPayload {
   icon?: string;
   badge?: string;
   link?: string;
+  notification?: string;
+  readUrl?: string;
+  raisedAt?: number;
+  sentAt?: number;
 }
 
 // A new worker doesn't remove the caches an earlier version filled.
@@ -43,6 +48,10 @@ self.addEventListener('push', (event) => {
         badge: payload.badge,
         data: {
           link: payload.link,
+          notification: payload.notification,
+          readUrl: payload.readUrl,
+          raisedAt: payload.raisedAt,
+          sentAt: payload.sentAt,
         },
       });
 
@@ -62,4 +71,15 @@ self.addEventListener('notificationclick', (event) => {
 
 self.addEventListener('notificationclose', (event) => {
   event.waitUntil(syncAppBadge());
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'fof-pwa.removeReadNotifications') {
+    // Closing them here fires no notificationclose.
+    event.waitUntil(removeReadNotifications().then((removed) => (removed ? syncAppBadge() : undefined)));
+  }
+
+  if (event.data?.type === 'fof-pwa.syncAppBadge') {
+    event.waitUntil(syncAppBadge());
+  }
 });
