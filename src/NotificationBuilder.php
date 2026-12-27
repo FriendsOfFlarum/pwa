@@ -91,7 +91,7 @@ class NotificationBuilder
             if ($blueprint instanceof DiscussionRenamedBlueprint) {
                 return $this->translator->trans(
                     'core.forum.notifications.discussion_renamed_text',
-                    ['username' => e($blueprint->getFromUser()->display_name)]
+                    ['username' => $blueprint->getFromUser()->display_name]
                 );
             }
         }
