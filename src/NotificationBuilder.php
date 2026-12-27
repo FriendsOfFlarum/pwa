@@ -16,6 +16,7 @@ use Flarum\Discussion\Discussion;
 use Flarum\Http\UrlGenerator;
 use Flarum\Locale\TranslatorInterface;
 use Flarum\Notification\Blueprint\BlueprintInterface;
+use Flarum\Notification\Blueprint\DiscussionRenamedBlueprint;
 use Flarum\Notification\MailableInterface;
 use Flarum\Post\CommentPost;
 use Flarum\Post\Post;
@@ -27,7 +28,7 @@ class NotificationBuilder
 {
     const array SUPPORTED_NON_EMAIL_BLUEPRINTS = [
         "Flarum\Likes\Notification\PostLikedBlueprint",
-        "Flarum\Notification\DiscussionRenamedBlueprint",
+        DiscussionRenamedBlueprint::class,
     ];
 
     /** @var array<class-string<BlueprintInterface>, list<callable>> */
@@ -86,6 +87,13 @@ class NotificationBuilder
                     ['username' => $blueprint->getFromUser()->getDisplayNameAttribute()]
                 );
             }
+
+            if ($blueprint instanceof DiscussionRenamedBlueprint) {
+                return $this->translator->trans(
+                    'core.forum.notifications.discussion_renamed_text',
+                    ['username' => e($blueprint->getFromUser()->display_name)]
+                );
+            }
         }
 
         return '';
@@ -102,6 +110,12 @@ class NotificationBuilder
         }
 
         $subject = $blueprint->getSubject();
+
+        if ($blueprint instanceof DiscussionRenamedBlueprint) {
+            /** @var Discussion $subject */
+            // NotificationMessage treats the body as HTML, and this is plain text.
+            return e($subject->title);
+        }
 
         if ($subject instanceof Discussion) {
             return $this->getRelevantPostContent($subject, $recipient);
@@ -141,6 +155,14 @@ class NotificationBuilder
         $link = $this->url->to('forum')->base();
 
         $subject = $blueprint->getSubject();
+
+        if ($blueprint instanceof DiscussionRenamedBlueprint) {
+            /** @var Discussion $subject */
+            return $this->url->to('forum')->route(
+                'discussion',
+                ['id' => $subject->id, 'near' => $blueprint->getData()['postNumber']]
+            );
+        }
 
         switch ($blueprint::getSubjectModel()) {
             case User::class:
