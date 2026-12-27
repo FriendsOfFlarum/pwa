@@ -124,6 +124,18 @@ class PushSenderTest extends TestCase
         $this->assertEqualsCanonicalizing($this->endpoints([2, 3, 4]), $webPush->queued);
     }
 
+    // Escaped, an emoji takes 12 bytes instead of 4, and push services limit the payload's size.
+    #[Test]
+    public function text_is_sent_unescaped(): void
+    {
+        $this->prepareRecipients();
+        $webPush = new FakeWebPush();
+
+        $this->notifyRecipients([2], $webPush, '漢字 😀');
+
+        $this->assertStringContainsString('漢字 😀', $webPush->payloads[$this->endpoint(2, 1)]);
+    }
+
     // Recording the outcome of a send used to cost a lookup and a write for
     // each subscription, and loading them a query for each recipient.
     #[Test]
@@ -186,10 +198,11 @@ class PushSenderTest extends TestCase
         return array_merge(...array_map(fn (int $userId) => [$this->endpoint($userId, 1), $this->endpoint($userId, 2)], $userIds));
     }
 
-    private function notifyRecipients(array $userIds, FakeWebPush $webPush): void
+    private function notifyRecipients(array $userIds, FakeWebPush $webPush, string $content = 'Content'): void
     {
         $sender = $this->app()->getContainer()->make(TestablePushSender::class);
         $sender->webPush = $webPush;
+        $sender->content = $content;
 
         $sender->notify(new TestBlueprint(), $userIds);
     }
@@ -240,6 +253,7 @@ class PayloadPushSender extends PushSender
 class TestablePushSender extends PushSender
 {
     public FakeWebPush $webPush;
+    public string $content;
 
     protected function newWebPush(array $auth, array $options): WebPush
     {
@@ -249,6 +263,6 @@ class TestablePushSender extends PushSender
     // What a notification says isn't under test here.
     protected function getPayload(BlueprintInterface $blueprint, User $recipient): array
     {
-        return ['title' => 'Title', 'content' => 'Content', 'link' => 'https://example.com'];
+        return ['title' => 'Title', 'content' => $this->content, 'link' => 'https://example.com'];
     }
 }

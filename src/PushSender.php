@@ -62,7 +62,7 @@ class PushSender
                 continue;
             }
 
-            $payload = json_encode($this->getPayload($blueprint, $user));
+            $payload = json_encode($this->getPayload($blueprint, $user), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
             foreach ($user->pushSubscriptions as $subscription) {
                 $subscriptions->push($subscription);

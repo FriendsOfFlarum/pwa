@@ -12,6 +12,10 @@
 
 namespace FoF\PWA\Tests\integration;
 
+use Flarum\Discussion\Discussion;
+use Flarum\Notification\Blueprint\BlueprintInterface;
+use Flarum\Notification\Blueprint\DiscussionRenamedBlueprint;
+use Flarum\Post\DiscussionRenamedPost;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
 use FoF\PWA\FirebasePushSender;
@@ -27,6 +31,8 @@ use Throwable;
 
 class FirebasePushSenderTest extends TestCase
 {
+    private ?array $lastNotification = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -84,12 +90,27 @@ class FirebasePushSenderTest extends TestCase
         $this->assertSame(3, $this->database()->table('firebase_push_subscriptions')->count());
     }
 
+    #[Test]
+    public function a_renamed_discussion_is_described_as_written(): void
+    {
+        $this->app();
+
+        $post = new DiscussionRenamedPost();
+        $post->number = 2;
+        $post->setRelation('user', (new User())->forceFill(['username' => 'A <b> & C']));
+        $post->setRelation('discussion', (new Discussion())->forceFill(['id' => 1, 'title' => 'How to center a <div> & more']));
+
+        $this->notify([], new DiscussionRenamedBlueprint($post));
+
+        $this->assertSame(['title' => 'A <b> & C changed the title', 'body' => 'How to center a <div> & more'], $this->lastNotification);
+    }
+
     /**
      * @param array<string, Throwable> $failures what sending to each token throws
      *
      * @return string[] the tokens sent to
      */
-    private function notify(array $failures): array
+    private function notify(array $failures, BlueprintInterface $blueprint = new TestBlueprint()): array
     {
         $sent = [];
         $messaging = $this->createStub(Messaging::class);
@@ -101,13 +122,14 @@ class FirebasePushSenderTest extends TestCase
             }
 
             $sent[] = $token;
+            $this->lastNotification = json_decode(json_encode($message), true)['notification'];
 
             return [];
         });
 
         $container = $this->app()->getContainer();
         $container->instance(Messaging::class, $messaging);
-        $container->make(FirebasePushSender::class)->notify(new TestBlueprint(), [2, 3, 4]);
+        $container->make(FirebasePushSender::class)->notify($blueprint, [2, 3, 4]);
 
         return $sent;
     }
