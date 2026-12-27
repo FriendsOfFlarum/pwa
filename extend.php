@@ -14,9 +14,12 @@ namespace FoF\PWA;
 
 use Flarum\Extend;
 use Flarum\Gdpr\Extend\UserData;
+use Flarum\Messages\Notification\MessageReceivedBlueprint;
 use Flarum\User\User;
 use FoF\PWA\Api\Controller as ApiController;
 use FoF\PWA\Data\PushSubscriptions;
+use FoF\PWA\Extend\PushNotification;
+use FoF\PWA\Link\MessageReceivedLink;
 use FoF\PWA\Model\PushSubscription;
 
 return [
@@ -72,5 +75,9 @@ return [
         ->whenExtensionEnabled('flarum-gdpr', fn () => [
             (new UserData())
                 ->addType(PushSubscriptions::class),
+        ])
+        ->whenExtensionEnabled('flarum-messages', fn () => [
+            (new PushNotification())
+                ->link(MessageReceivedBlueprint::class, MessageReceivedLink::class),
         ]),
 ];
