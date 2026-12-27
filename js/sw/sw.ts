@@ -11,7 +11,7 @@ interface PushPayload {
   link?: string;
   notification?: string;
   readUrl?: string;
-  sentAt?: number;
+  raisedAt?: number;
 }
 
 // A new worker doesn't remove the caches an earlier version filled.
@@ -49,7 +49,7 @@ self.addEventListener('push', (event) => {
           link: payload.link,
           notification: payload.notification,
           readUrl: payload.readUrl,
-          sentAt: payload.sentAt,
+          raisedAt: payload.raisedAt,
         },
       });
 

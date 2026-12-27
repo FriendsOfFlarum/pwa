@@ -43,11 +43,15 @@ class PushSender
     }
 
     /**
+     * @param int|null $raisedAt when the notification was raised, if that was earlier
+     *
      * @throws ErrorException
      * @throws Exception
      */
-    public function notify(BlueprintInterface $blueprint, array $userIds = []): void
+    public function notify(BlueprintInterface $blueprint, array $userIds = [], ?int $raisedAt = null): void
     {
+        $raisedAt ??= Carbon::now()->getTimestamp();
+
         // The groups are needed to check what each user may see in the post.
         $users = User::whereHas('pushSubscriptions')->with(['pushSubscriptions', 'groups'])->whereIn('id', $userIds)->get()->all();
 
@@ -64,7 +68,7 @@ class PushSender
                 continue;
             }
 
-            $payload = json_encode($this->getPayload($blueprint, $user), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $payload = json_encode($this->getPayload($blueprint, $user) + ['raisedAt' => $raisedAt], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
             foreach ($user->pushSubscriptions as $subscription) {
                 $subscriptions->push($subscription);
@@ -175,12 +179,11 @@ class PushSender
         if ($key = $this->getNotificationKey($blueprint, $recipient)) {
             // For the device to remove the push once the notification was read elsewhere.
             $payload['notification'] = $key;
-            $payload['sentAt'] = Carbon::now()->getTimestamp();
             $payload['readUrl'] = $this->url->to('api')->route('fof-pwa.notifications.read.index');
 
             // For the forum to mark the notification as read when the push is opened.
-            if ($url = $payload['link']) {
-                $parts = explode('#', $url, 2);
+            if ($this->isForumUrl($payload['link'])) {
+                $parts = explode('#', $payload['link'], 2);
                 $parts[0] .= (str_contains($parts[0], '?') ? '&' : '?').http_build_query(['pushNotification' => $key]);
                 $payload['link'] = implode('#', $parts);
             }
@@ -198,6 +201,16 @@ class PushSender
         }
 
         return $payload;
+    }
+
+    /**
+     * Extensions can link a push to another site, which must not get the key.
+     */
+    protected function isForumUrl(?string $url): bool
+    {
+        $base = $this->url->to('forum')->base();
+
+        return $url !== null && str_starts_with($url, $base) && in_array($url[strlen($base)] ?? '', ['', '/', '?', '#'], true);
     }
 
     /**

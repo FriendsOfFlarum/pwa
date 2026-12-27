@@ -50,7 +50,7 @@ class DiscussionRenamedPushTest extends TestCase
 
         // The post that says the discussion was renamed, as in the forum's own notification.
         $url = $this->app()->getContainer()->make(UrlGenerator::class)->to('forum')->route('discussion', ['id' => 1, 'near' => 2]);
-        $this->assertSame($url, $payload['link']);
+        $this->assertSame("$url?pushNotification={$payload['notification']}", $payload['link']);
     }
 
     #[Test]

@@ -15,6 +15,7 @@ namespace FoF\PWA\Tests\integration;
 use Carbon\Carbon;
 use Flarum\Database\AbstractModel;
 use Flarum\Discussion\Discussion;
+use Flarum\Http\UrlGenerator;
 use Flarum\Notification\AlertableInterface;
 use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\Notification\Blueprint\DiscussionRenamedBlueprint;
@@ -180,7 +181,7 @@ class ReadPushedNotificationTest extends TestCase
         $readAt = Carbon::parse('2026-01-02 03:04:05');
         Notification::query()->where('id', 1)->update(['read_at' => $readAt]);
 
-        // The one with id 2 is unread. Its push was sent after this time, so the device keeps it.
+        // The one with id 2 is unread. Its push was raised after this time, so the device keeps it.
         $this->assertSame([$key => $readAt->getTimestamp()], $this->listRead([$key]));
     }
 
@@ -194,7 +195,7 @@ class ReadPushedNotificationTest extends TestCase
         $time = $this->listRead([$key])[$key];
 
         $this->assertGreaterThan($createdAt->getTimestamp(), $time);
-        $this->assertLessThanOrEqual($createdAt->getTimestamp() + 300, $time);
+        $this->assertLessThanOrEqual($createdAt->getTimestamp() + 60, $time);
 
         // Which of the two the push was about isn't known.
         Notification::query()->insert(['created_at' => $createdAt->clone()->addMinute()] + $this->notification(6, 2, 7, 3));
@@ -235,25 +236,35 @@ class ReadPushedNotificationTest extends TestCase
         $this->assertStringStartsWith('/d/1', parse_url($link, PHP_URL_PATH));
         $this->assertSame('pushNotification='.$this->key(1), parse_url($link, PHP_URL_QUERY));
         $this->assertSame($this->key(1), $payload['notification']);
-        $this->assertEqualsWithDelta(time(), $payload['sentAt'], 5);
         $this->assertStringEndsWith('/api/pwa/notifications/read', $payload['readUrl']);
     }
 
     #[Test]
     public function the_push_link_keeps_its_query_and_fragment(): void
     {
-        $this->app()->getContainer()->instance(NotificationBuilder::class, $builder = $this->createStub(NotificationBuilder::class));
-        $builder->method('build')->willReturn(new NotificationMessage('Title', 'Body', 'https://forum.test/d/1?a=b#end'));
-        $blueprint = new class() extends TestBlueprint implements AlertableInterface {
-            public function getSubject(): ?AbstractModel
-            {
-                return Discussion::query()->find(1);
-            }
-        };
+        $payload = $this->payloadLinkingTo($this->base().'/d/1?a=b#end');
 
-        $payload = $this->payload($blueprint);
+        $this->assertSame($this->base()."/d/1?a=b&pushNotification={$payload['notification']}#end", $payload['link']);
+    }
 
-        $this->assertSame("https://forum.test/d/1?a=b&pushNotification={$payload['notification']}#end", $payload['link']);
+    #[Test]
+    public function the_forum_home_page_gets_the_key(): void
+    {
+        $payload = $this->payloadLinkingTo($this->base());
+
+        $this->assertSame($this->base()."?pushNotification={$payload['notification']}", $payload['link']);
+    }
+
+    #[Test]
+    public function a_link_to_another_site_does_not_get_the_key(): void
+    {
+        foreach (['https://example.com/a?b=c', $this->base().'.example.com/', $this->base().'@example.com/'] as $link) {
+            $payload = $this->payloadLinkingTo($link);
+
+            $this->assertSame($link, $payload['link']);
+            // The device can still remove the push.
+            $this->assertSame($this->key(1, type: 'pwaTest'), $payload['notification']);
+        }
     }
 
     #[Test]
@@ -276,6 +287,25 @@ class ReadPushedNotificationTest extends TestCase
             $this->assertNull(parse_url($payload['link'], PHP_URL_QUERY));
             $this->assertArrayNotHasKey('notification', $payload);
         }
+    }
+
+    private function base(): string
+    {
+        return $this->app()->getContainer()->make(UrlGenerator::class)->to('forum')->base();
+    }
+
+    private function payloadLinkingTo(string $link): array
+    {
+        $builder = $this->createStub(NotificationBuilder::class);
+        $builder->method('build')->willReturn(new NotificationMessage('Title', 'Body', $link));
+        $this->app()->getContainer()->instance(NotificationBuilder::class, $builder);
+
+        return $this->payload(new class() extends TestBlueprint implements AlertableInterface {
+            public function getSubject(): ?AbstractModel
+            {
+                return Discussion::query()->find(1);
+            }
+        });
     }
 
     private function payload(BlueprintInterface $blueprint): array

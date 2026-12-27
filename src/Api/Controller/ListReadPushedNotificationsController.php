@@ -26,7 +26,7 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Says which of the push notifications a device still shows need no attention any more,
  * as their forum notifications were read, or withdrawn (an unliked post, say).
  *
- * Each comes with a time, as only pushes sent before it are done with: the forum may have
+ * Each comes with a time, as only pushes raised before it are done with: the forum may have
  * no notification for a later one about the same subject.
  *
  * One without a forum notification is not listed: the user may have turned those off for its type.
@@ -36,11 +36,12 @@ class ListReadPushedNotificationsController implements RequestHandlerInterface
     protected const int LIMIT = 100;
 
     /**
-     * How long after its notification was created a push may have been sent, in seconds.
+     * How long after its record was created a notification's push may say it was raised, in seconds.
+     * Without a queue, the push is only prepared once the other channels, such as email, are done.
      *
      * Kept short, as a later push about the same subject may have no notification to tell them apart.
      */
-    protected const int SEND_DELAY = 300;
+    protected const int RAISE_DELAY = 60;
 
     public function __construct(protected NotificationKey $keys)
     {
@@ -77,7 +78,7 @@ class ListReadPushedNotificationsController implements RequestHandlerInterface
         $read = array_map(fn (string $name) => max(
             $readAt[$name] ?? 0,
             // That time is a guess, so an unread one may be what the push is about.
-            isset($withdrawn[$name]) && !isset($unread[$name]) ? $withdrawn[$name] + self::SEND_DELAY : 0
+            isset($withdrawn[$name]) && !isset($unread[$name]) ? $withdrawn[$name] + self::RAISE_DELAY : 0
         ), $names);
 
         return new JsonResponse(['read' => (object) array_filter($read)]);

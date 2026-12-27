@@ -12,6 +12,7 @@
 
 namespace FoF\PWA\Job;
 
+use Carbon\Carbon;
 use ErrorException;
 use Flarum\Database\AbstractModel;
 use Flarum\Discussion\Discussion;
@@ -24,8 +25,15 @@ use FoF\PWA\PushSender;
 
 class SendPushNotificationsJob extends AbstractJob
 {
+    /**
+     * Null in a job queued before this was added.
+     */
+    private ?int $raisedAt = null;
+
     public function __construct(private BlueprintInterface $blueprint, private array $recipientIds = [])
     {
+        // The notification may be read on the forum while the job waits in the queue.
+        $this->raisedAt = Carbon::now()->getTimestamp();
     }
 
     /**
@@ -41,7 +49,7 @@ class SendPushNotificationsJob extends AbstractJob
             return;
         }
 
-        $native->notify($this->blueprint, $recipientIds);
+        $native->notify($this->blueprint, $recipientIds, $this->raisedAt);
 
         $firebase->notify($this->blueprint, $recipientIds);
     }

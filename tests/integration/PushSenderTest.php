@@ -12,9 +12,12 @@
 
 namespace FoF\PWA\Tests\integration;
 
+use Carbon\Carbon;
 use Flarum\Notification\Blueprint\BlueprintInterface;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
+use FoF\PWA\FirebasePushSender;
+use FoF\PWA\Job\SendPushNotificationsJob;
 use FoF\PWA\PushSender;
 use FoF\PWA\Tests\fixtures\FakeWebPush;
 use FoF\PWA\Tests\fixtures\TestBlueprint;
@@ -23,6 +26,7 @@ use Illuminate\Database\ConnectionInterface;
 use Minishlink\WebPush\WebPush;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use ReflectionClass;
 
 class PushSenderTest extends TestCase
 {
@@ -171,6 +175,50 @@ class PushSenderTest extends TestCase
         }
 
         $this->prepareDatabase([User::class => $users, 'push_subscriptions' => $subscriptions]);
+    }
+
+    #[Test]
+    public function a_queued_push_says_when_its_notification_was_raised(): void
+    {
+        $this->prepareDatabase(['push_subscriptions' => [$this->subscription(1, 1, self::ENDPOINT)]]);
+        $this->app();
+
+        Carbon::setTestNow('2026-01-01 00:00:00');
+
+        try {
+            $job = serialize(new SendPushNotificationsJob(new TestBlueprint(), [1]));
+            Carbon::setTestNow('2026-01-01 00:10:00');
+
+            $this->assertSame(Carbon::parse('2026-01-01 00:00:00')->getTimestamp(), $this->raisedAt(unserialize($job)));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    #[Test]
+    public function a_push_queued_before_the_update_is_still_sent(): void
+    {
+        $this->prepareDatabase(['push_subscriptions' => [$this->subscription(1, 1, self::ENDPOINT)]]);
+        $this->app();
+
+        $values = (new SendPushNotificationsJob(new TestBlueprint(), [1]))->__serialize();
+        unset($values["\0".SendPushNotificationsJob::class."\0raisedAt"]);
+        $job = (new ReflectionClass(SendPushNotificationsJob::class))->newInstanceWithoutConstructor();
+        $job->__unserialize($values);
+
+        $this->assertEqualsWithDelta(time(), $this->raisedAt($job), 5);
+    }
+
+    private function raisedAt(SendPushNotificationsJob $job): int
+    {
+        $container = $this->app()->getContainer();
+        $sender = $container->make(TestablePushSender::class);
+        $sender->webPush = new FakeWebPush();
+        $sender->content = 'Content';
+
+        $job->handle($sender, $container->make(FirebasePushSender::class));
+
+        return json_decode($sender->webPush->payloads[self::ENDPOINT], true)['raisedAt'];
     }
 
     private function subscription(int $id, int $userId, string $endpoint): array
