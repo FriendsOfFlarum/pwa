@@ -34,7 +34,7 @@ Object.assign(globalThis, { fetch: request, caches, Response: FakeResponse });
 Object.assign(AbortSignal, { timeout: () => new AbortController().signal });
 let visibility = 'visible';
 Object.assign(self, {
-  clients: { matchAll: async () => [{ url: 'https://forum.test/d/1', visibilityState: visibility }] },
+  clients: { matchAll: async () => [{ id: 'page', url: 'https://forum.test/d/1', visibilityState: visibility }] },
   registration: {
     scope: 'https://forum.test/',
     showNotification: async (_title: string, { data }: NotificationOptions) => void show(data),
@@ -94,6 +94,20 @@ test('a push that arrives during the request keeps its badge if the forum was le
 
   expect(shown).toHaveLength(1);
   expect(calls.at(-1)).toBe('set 1');
+});
+
+test('removing one does not bring the badge up on a page that says that it is on screen', async () => {
+  pushed('postLiked-1');
+  pushed('postMentioned-2');
+  read = { 'postLiked-1': readAt(SENT_AT + 60) };
+  // Safari reports it as hidden after going back to it.
+  visibility = 'hidden';
+  await dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since: 1, visible: true }, source: { id: 'page' } });
+
+  await forumAsks();
+
+  expect(shown).toHaveLength(1);
+  expect(calls).toEqual(['clear', 'clear']);
 });
 
 test('many are asked about in batches, and one without an answer keeps them all', async () => {

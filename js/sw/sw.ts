@@ -82,6 +82,7 @@ self.addEventListener('message', (event) => {
   }
 
   if (event.data?.type === 'fof-pwa.syncAppBadge') {
-    event.waitUntil(syncAppBadge(event.data.since, event.data.visible));
+    const { since, visible } = event.data;
+    event.waitUntil(syncAppBadge({ openedAt: since, visible, id: (event.source as Client | null)?.id }));
   }
 });

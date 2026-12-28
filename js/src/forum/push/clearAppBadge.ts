@@ -40,21 +40,28 @@ export default function clearAppBadge() {
   app.beforeMount(() => {
     if (document.visibilityState !== 'visible') return;
 
-    // Not performance.timeOrigin, which can be off from Date.now() after the device slept.
-    const startedAt = Date.now() - performance.now();
-    const { leftAt = 0 } = stored();
-    opened(continued(leftAt >= startedAt) ?? startedAt);
+    // Core runs beforeMount callbacks synchronously, so a throw in one stops the forum mounting.
+    try {
+      // Not performance.timeOrigin, which can be off from Date.now() after the device slept.
+      const startedAt = Date.now() - performance.now();
+      const { leftAt = 0 } = stored();
+      opened(continued(leftAt >= startedAt) ?? startedAt);
+    } catch (error) {
+      console.error('[fof-pwa] Clearing the app badge failed:', error);
+    }
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       const now = Date.now();
       // Going back can show this page again as it was left, without loading it.
-      const { leftAt = now } = stored();
-      opened(continued(replaced && leftAt >= now - RESTORE_TIME) ?? now);
+      // If this page was the last one of the forum on screen, it comes back from another site,
+      // or from a page of the forum that hadn't started yet, which can't be told apart.
+      const { page: last, leftAt = now } = stored();
+      opened(continued(replaced && last !== page && leftAt >= now - RESTORE_TIME) ?? now);
       replaced = false;
     } else {
-      // It doesn't count those that arrive while the forum is on screen.
+      // The worker keeps the badge clear while the forum is on screen, so count those that arrived meanwhile now.
       sync();
     }
   });

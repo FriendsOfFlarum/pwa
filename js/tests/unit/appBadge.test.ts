@@ -11,7 +11,7 @@ const setAppBadge = jest.fn(async (n: number) => void calls.push(`set ${n}`));
 const clearAppBadge = jest.fn(async () => void calls.push('clear'));
 
 Object.assign(navigator, { setAppBadge, clearAppBadge });
-let windows: { url: string; visibilityState: string }[] = [];
+let windows: { id?: string; url: string; visibilityState: string }[] = [];
 const caches = cacheStorage();
 let now: { mockRestore: () => void } | undefined;
 Object.assign(globalThis, { caches, Response: FakeResponse });
@@ -285,16 +285,64 @@ test.each([['a text'], [NaN], [Infinity], [null], [{}]])('%p is not taken for a 
   expect(calls.at(-1)).toBe('set 2');
 });
 
-test('a page that says that it is on screen clears the badge, though Safari reports it hidden after going back', async () => {
+// What Safari reports of a page shown again by going back, until it is left.
+const says = (id: string, visible: boolean, reported = 'hidden') => {
+  const others = windows.filter((window) => window.id !== id);
+  windows = [...others, { id, url: FORUM, visibilityState: reported }];
+  return dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since: 500, visible }, source: { id } });
+};
+
+test('a page that says that it is on screen is believed until it is left, though the browser reports it as hidden', async () => {
   at(1000);
   await push('a');
   expect(calls.at(-1)).toBe('set 1');
 
-  await dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since: 500, visible: true } });
+  await says('one', true);
+  expect(calls.at(-1)).toBe('clear');
+  await push('b');
   expect(calls.at(-1)).toBe('clear');
 
-  await dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since: 500, visible: false } });
+  await says('one', false);
+  expect(calls.at(-1)).toBe('set 2');
+  await push('c');
+  expect(calls.at(-1)).toBe('set 3');
+});
+
+test('so is each of several, whatever the others do', async () => {
+  at(1000);
+  await says('one', true);
+  await says('two', true, 'visible');
+  await says('two', false);
+  await push('a');
+  expect(calls.at(-1)).toBe('clear');
+
+  await says('one', false);
   expect(calls.at(-1)).toBe('set 1');
+});
+
+test('once the browser reports it as on screen, it is not needed to say that it was left', async () => {
+  at(1000);
+  await says('one', true);
+  windows[0].visibilityState = 'visible';
+  await push('a');
+  windows[0].visibilityState = 'hidden';
+  await push('b');
+  expect(calls.at(-1)).toBe('set 2');
+});
+
+test('nor is it on screen once it is gone', async () => {
+  at(1000);
+  await says('one', true);
+  windows = [{ id: 'two', url: FORUM, visibilityState: 'hidden' }];
+  await push('a');
+  expect(calls.at(-1)).toBe('set 1');
+});
+
+test('a page is also believed if the browser does not list it', async () => {
+  at(1000);
+  await push('a');
+  await dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since: 500, visible: true }, source: null });
+  expect(calls.at(-1)).toBe('clear');
 });
 
 test('another forum on the same host keeps its own time', async () => {
@@ -334,4 +382,28 @@ test('without storage, the time is known for as long as the worker runs', async 
   } finally {
     blocked.forEach((method) => method.mockRestore());
   }
+});
+
+test('a time that could not be saved is saved later', async () => {
+  at(1000);
+  await push('a');
+  const failed = jest.spyOn(caches, 'open').mockRejectedValueOnce(new Error('QuotaExceededError') as never);
+  await open(2000);
+  await leave(2000);
+  failed.mockRestore();
+
+  await startWorker();
+  at(3000);
+  await push('b');
+  expect(calls.at(-1)).toBe('set 1');
+});
+
+test('a page that was left is not taken to be on screen because the recount failed', async () => {
+  at(1000);
+  await says('one', true);
+  getNotifications.mockRejectedValueOnce(new Error('failed'));
+  await says('one', false);
+
+  await push('a');
+  expect(calls.at(-1)).toBe('set 1');
 });
