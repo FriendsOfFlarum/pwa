@@ -2,8 +2,19 @@ declare const self: ServiceWorkerGlobalScope;
 
 const CACHE_NAME = 'fof-pwa-badge';
 
+interface Page {
+  /** The id of its client. */
+  id?: string;
+  /** When the forum was opened, in milliseconds. */
+  openedAt?: number;
+  /** Whether it is on screen. */
+  visible?: boolean;
+}
+
 let pending: Promise<void> = Promise.resolve();
 let known = 0;
+/** The pages on screen that the browser reports as hidden, as Safari does with one shown again by going back. */
+const misreported = new Set<string>();
 
 /**
  * Counts the notifications shown since the forum was last opened, or clears the badge while it is on screen,
@@ -14,24 +25,28 @@ let known = 0;
  * iOS and iPadOS home screen apps need an explicit badge update.
  * Android already badges installed apps from their notifications.
  *
- * @param openedAt when the forum was opened, in milliseconds, if a page says so
- * @param visible whether that page is on screen, which the browser may not know yet
+ * @param page what a page of the forum says about itself, if it asks for this
  */
-export function syncAppBadge(openedAt?: number, visible?: boolean): Promise<void> {
+export function syncAppBadge(page?: Page): Promise<void> {
   // Serialize recounts so an older count cannot overwrite a newer one.
-  return (pending = pending.then(() => recount(openedAt, visible)));
+  return (pending = pending.then(() => recount(page)));
 }
 
-async function recount(openedAt?: number, visible?: boolean): Promise<void> {
+async function recount(page?: Page): Promise<void> {
   if (!('setAppBadge' in self.navigator)) {
     return;
   }
 
+  if (page?.id) {
+    if (page.visible) misreported.add(page.id);
+    else misreported.delete(page.id);
+  }
+
   try {
-    const since = await lastOpenedAt(openedAt);
+    const since = await lastOpenedAt(page?.openedAt);
     const shown = (await self.registration.getNotifications()).filter(({ data }) => !since || isSince(since, data?.shownAt));
     // Checked last, as the forum may have been opened in the meantime.
-    const count = visible || (await isForumVisible()) ? 0 : shown.length;
+    const count = (await isForumVisible(page)) ? 0 : shown.length;
 
     await (count > 0 ? self.navigator.setAppBadge(count) : self.navigator.clearAppBadge());
   } catch {
@@ -50,19 +65,20 @@ const isSince = (since: number, shownAt = 0): boolean => shownAt >= since && sho
 async function lastOpenedAt(openedAt = 0): Promise<number> {
   // Another forum can be on the same host. Not the address of a page, which other code could look up in all caches.
   const key = `${self.registration.scope}/fof-pwa-badge`;
-  let last = known;
+  let saved = 0;
 
   try {
-    last = Math.max(last, Number(await (await caches.match(key, { cacheName: CACHE_NAME }))?.text()) || 0);
+    saved = Number(await (await caches.match(key, { cacheName: CACHE_NAME }))?.text()) || 0;
   } catch {
     // Without storage, it is known until the worker is stopped.
   }
 
-  // With several windows, one opened earlier can be left last.
+  // Opening another window counts as opening the forum, and one opened earlier can be left last.
   // A time to come is from before the clock was set back, and must not apply again once the clock gets there.
-  known = Math.max(0, ...[last, openedAt].filter((time) => time <= Date.now()));
+  known = Math.max(0, ...[known, saved, openedAt].filter((time) => time <= Date.now()));
 
-  if (known !== last) {
+  // Also if it couldn't be saved before.
+  if (known !== saved) {
     try {
       await (await caches.open(CACHE_NAME)).put(key, new Response(String(known)));
     } catch {
@@ -73,9 +89,14 @@ async function lastOpenedAt(openedAt = 0): Promise<number> {
   return known;
 }
 
-async function isForumVisible(): Promise<boolean> {
+async function isForumVisible(page?: Page): Promise<boolean> {
   // The page that installed the worker is not controlled by it yet.
-  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter(({ url }) =>
+    url.startsWith(self.registration.scope)
+  );
 
-  return windows.some(({ url, visibilityState }) => url.startsWith(self.registration.scope) && visibilityState === 'visible');
+  // The browser is right about these, and will be when they are left.
+  windows.filter(({ visibilityState }) => visibilityState === 'visible').forEach(({ id }) => misreported.delete(id));
+
+  return !!page?.visible || windows.some(({ id, visibilityState }) => visibilityState === 'visible' || misreported.has(id));
 }

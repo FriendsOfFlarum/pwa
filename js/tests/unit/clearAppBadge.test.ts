@@ -200,12 +200,12 @@ test('a page that is told late that it was left does not speak for the one on sc
   expect(await told()).toEqual([opened(1000)]);
 });
 
-test('it does from another site', async () => {
+test.each([300, 4000])('it does from another site, after %i milliseconds there', async (away) => {
   load(1000);
   leaveFor(5000);
-  await goBack(9000);
+  await goBack(5000 + away);
 
-  expect(await told()).toEqual([opened(9000)]);
+  expect(await told()).toEqual([opened(5000 + away)]);
 });
 
 test('and so does coming back to the front after that', async () => {
@@ -266,4 +266,14 @@ test('blocked storage does not stop the badge from being cleared', async () => {
 
   changeVisibility('hidden');
   expect(await told()).toEqual([opened(5000), left(5000)]);
+});
+
+test('an error does not stop the forum from mounting', () => {
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+  clear.mockImplementationOnce(() => {
+    throw new Error('Not supported');
+  });
+
+  expect(() => load(1000)).not.toThrow();
+  expect(error).toHaveBeenCalledTimes(1);
 });
