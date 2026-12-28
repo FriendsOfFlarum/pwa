@@ -15,6 +15,9 @@ interface PushPayload {
   sentAt?: number;
 }
 
+// When the forum was last opened. The page says so when it is left.
+let lastOpenedAt = 0;
+
 // A new worker doesn't remove the caches an earlier version filled.
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -52,6 +55,8 @@ self.addEventListener('push', (event) => {
           readUrl: payload.readUrl,
           raisedAt: payload.raisedAt,
           sentAt: payload.sentAt,
+          // By this device's clock, as the page's times are. iOS leaves out the notification's own timestamp.
+          shownAt: Date.now(),
         },
       });
 
@@ -76,10 +81,13 @@ self.addEventListener('notificationclose', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'fof-pwa.removeReadNotifications') {
     // Closing them here fires no notificationclose.
-    event.waitUntil(removeReadNotifications().then((removed) => (removed ? syncAppBadge() : undefined)));
+    // If the forum was left meanwhile, the earlier ones must not be counted here either.
+    event.waitUntil(removeReadNotifications().then((removed) => (removed ? syncAppBadge(lastOpenedAt) : undefined)));
   }
 
   if (event.data?.type === 'fof-pwa.syncAppBadge') {
-    event.waitUntil(syncAppBadge());
+    // A page from before the update sends no time.
+    lastOpenedAt = event.data.since ?? 0;
+    event.waitUntil(syncAppBadge(lastOpenedAt));
   }
 });

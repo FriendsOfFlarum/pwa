@@ -7,19 +7,22 @@ let pending: Promise<void> = Promise.resolve();
  *
  * iOS and iPadOS home screen apps need an explicit badge update.
  * Android already badges installed apps from their notifications.
+ *
+ * @param since only count the notifications shown from this time on, in milliseconds
  */
-export function syncAppBadge(): Promise<void> {
+export function syncAppBadge(since = 0): Promise<void> {
   // Serialize recounts so an older count cannot overwrite a newer one.
-  return (pending = pending.then(recount));
+  return (pending = pending.then(() => recount(since)));
 }
 
-async function recount(): Promise<void> {
+async function recount(since: number): Promise<void> {
   if (!('setAppBadge' in self.navigator)) {
     return;
   }
 
   try {
-    const shown = await self.registration.getNotifications();
+    // Those shown before the forum was updated have no time.
+    const shown = (await self.registration.getNotifications()).filter(({ data }) => (data?.shownAt ?? 0) >= since);
     // Checked last, as the forum may have been opened in the meantime.
     const count = (await isForumVisible()) ? 0 : shown.length;
 

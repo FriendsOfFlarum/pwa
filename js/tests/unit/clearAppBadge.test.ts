@@ -54,14 +54,21 @@ test('a forum opened in the background leaves the badge until it is shown', () =
   expect(clear).toHaveBeenCalledTimes(1);
 });
 
-test('leaving the forum has the worker count the notifications still shown', () => {
+test('leaving the forum has the worker count the notifications since it was last opened', () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
   clearAppBadge();
   expect(messageServiceWorker).not.toHaveBeenCalled();
 
+  now.mockReturnValue(2000);
   changeVisibility('hidden');
   expect(messageServiceWorker).toHaveBeenCalledTimes(1);
-  expect(messageServiceWorker).toHaveBeenCalledWith('fof-pwa.syncAppBadge');
+  expect(messageServiceWorker).toHaveBeenCalledWith('fof-pwa.syncAppBadge', { since: 1000 });
 
+  now.mockReturnValue(3000);
   changeVisibility('visible');
   expect(messageServiceWorker).toHaveBeenCalledTimes(1);
+
+  now.mockReturnValue(4000);
+  changeVisibility('hidden');
+  expect(messageServiceWorker).toHaveBeenLastCalledWith('fof-pwa.syncAppBadge', { since: 3000 });
 });

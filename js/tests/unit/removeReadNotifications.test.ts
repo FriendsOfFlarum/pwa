@@ -1,4 +1,4 @@
-import { jest, beforeAll, beforeEach, test, expect } from '@jest/globals';
+import { jest, beforeAll, beforeEach, afterEach, test, expect } from '@jest/globals';
 
 const READ_URL = 'https://forum.test/api/pwa/notifications/read';
 const calls: string[] = [];
@@ -56,6 +56,10 @@ beforeEach(() => {
   read = {};
   visibility = 'visible';
   request.mockClear();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 test('the forum has the ones read on it removed, and the rest stay', async () => {
@@ -126,15 +130,55 @@ test.each([
   expect(calls).toEqual(removed ? ['clear'] : []);
 });
 
-test('leaving the forum counts the ones that arrived while it was on screen', async () => {
-  await dispatch('push', { data: { json: () => ({ title: 'a' }) } });
-  expect(calls).toEqual(['clear']);
-
+const receive = (title: string) => dispatch('push', { data: { json: () => ({ title }) } });
+const leave = (since?: number) => {
   visibility = 'hidden';
-  await dispatch('message', { data: { type: 'fof-pwa.syncAppBadge' } });
+  return dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since } });
+};
 
-  expect(calls).toEqual(['clear', 'set 1']);
+// Those for private messages can't be removed, for one, as they have no forum notification.
+test('leaving the forum counts the ones that arrived while it was on screen, not those from before', async () => {
+  const now = jest.spyOn(Date, 'now');
+  show(); // From before the update, without a time.
+  visibility = 'hidden';
+  now.mockReturnValue(1000);
+  await receive('earlier');
+  expect(calls).toEqual(['set 2']);
+
+  visibility = 'visible';
+  await leave(2000);
+  expect(calls).toEqual(['set 2', 'clear']);
+
+  visibility = 'visible';
+  now.mockReturnValue(4000);
+  await receive('meanwhile');
+  await leave(3000);
+
+  expect(shown).toHaveLength(3);
+  expect(calls).toEqual(['set 2', 'clear', 'clear', 'set 1']);
   expect(request).not.toHaveBeenCalled();
+});
+
+test('a removal that ends after the forum was left does not count the earlier ones', async () => {
+  pushed('postLiked-1');
+  show({ shownAt: 1000 });
+  read = { 'postLiked-1': readAt(SENT_AT + 60) };
+  request.mockImplementationOnce(async (url) => {
+    await leave(2000);
+    return answer(url);
+  });
+
+  await forumAsks();
+
+  expect(shown).toHaveLength(1);
+  expect(calls).toEqual(['clear', 'clear']);
+});
+
+test('a page from before the update, which sends no time, has all of them counted', async () => {
+  show();
+  await leave();
+
+  expect(calls).toEqual(['set 1']);
 });
 
 // The request would make the user look online.
