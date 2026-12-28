@@ -3,4 +3,5 @@
  */
 export default function messageServiceWorker(type: 'fof-pwa.removeReadNotifications' | 'fof-pwa.syncAppBadge', data?: {
     since?: number;
+    visible?: boolean;
 }): void;
