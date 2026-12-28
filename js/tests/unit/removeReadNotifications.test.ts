@@ -1,5 +1,6 @@
-import { jest, beforeAll, beforeEach, afterEach, test, expect } from '@jest/globals';
+import { jest, beforeEach, afterEach, test, expect } from '@jest/globals';
 import cacheStorage, { FakeResponse } from '../helpers/cacheStorage';
+import startWorker from '../helpers/startWorker';
 
 const READ_URL = 'https://forum.test/api/pwa/notifications/read';
 const calls: string[] = [];
@@ -48,11 +49,8 @@ async function dispatch(type: string, props: object) {
 }
 const forumAsks = () => dispatch('message', { data: { type: 'fof-pwa.removeReadNotifications' } });
 
-beforeAll(async () => {
-  await import('../../sw/sw');
-});
-
-beforeEach(() => {
+beforeEach(async () => {
+  await startWorker();
   calls.length = 0;
   shown = [];
   read = {};
@@ -149,6 +147,7 @@ test('leaving the forum counts the ones that arrived while it was on screen, not
   expect(calls).toEqual(['set 2']);
 
   visibility = 'visible';
+  now.mockReturnValue(2500);
   await leave(2000);
   expect(calls).toEqual(['set 2', 'clear']);
 
@@ -177,11 +176,15 @@ test('a removal that ends after the forum was left does not count the earlier on
   expect(calls).toEqual(['clear', 'clear']);
 });
 
-test('a page from before the update, which sends no time, has all of them counted', async () => {
+test('a page from before the update sends no time: all of them are counted until one that does was opened', async () => {
   show();
   await leave();
+  expect(calls.at(-1)).toBe('set 1');
 
-  expect(calls).toEqual(['set 1']);
+  visibility = 'visible';
+  await leave(2000);
+  await leave();
+  expect(calls.at(-1)).toBe('clear');
 });
 
 // The request would make the user look online.

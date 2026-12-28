@@ -1,6 +1,16 @@
+import app from 'flarum/forum/app';
 import messageServiceWorker from './messageServiceWorker';
 
-const STORAGE_KEY = 'fof-pwa.badge';
+interface Visit {
+  /** The page of the forum that is or was on screen. */
+  page: number;
+  openedAt: number;
+  /** When it was replaced by another page, as far as it was told. */
+  leftAt?: number;
+}
+
+// Safari shows an earlier page again right after it hid the one before.
+const RESTORE_TIME = 1000;
 
 /**
  * iOS does not fire `notificationclose` on dismissal, leaving the badge stale.
@@ -13,20 +23,36 @@ export default function clearAppBadge() {
     return;
   }
 
+  const page = Math.random();
   let openedAt = 0;
+  let replaced = false;
 
+  // Safari tells the worker that a page shown again by going back is hidden, so the page says it itself.
+  const sync = () => messageServiceWorker('fof-pwa.syncAppBadge', { since: openedAt, visible: document.visibilityState === 'visible' });
   const opened = (at: number) => {
     openedAt = at;
     navigator.clearAppBadge().catch(() => {});
+    store({ page, openedAt });
     sync();
   };
-  const sync = () => messageServiceWorker('fof-pwa.syncAppBadge', { since: openedAt });
 
-  if (document.visibilityState === 'visible') opened(loadedAt());
+  // The forum's address isn't known any earlier.
+  app.beforeMount(() => {
+    if (document.visibilityState !== 'visible') return;
+
+    // Not performance.timeOrigin, which can be off from Date.now() after the device slept.
+    const startedAt = Date.now() - performance.now();
+    const { leftAt = 0 } = stored();
+    opened(continued(leftAt >= startedAt) ?? startedAt);
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      opened(Date.now());
+      const now = Date.now();
+      // Going back can show this page again as it was left, without loading it.
+      const { leftAt = now } = stored();
+      opened(continued(replaced && leftAt >= now - RESTORE_TIME) ?? now);
+      replaced = false;
     } else {
       // It doesn't count those that arrive while the forum is on screen.
       sync();
@@ -35,32 +61,41 @@ export default function clearAppBadge() {
 
   // Fired before the page is hidden, if it is replaced by another one rather than left in the background.
   window.addEventListener('pagehide', () => {
-    if (document.visibilityState !== 'visible') return;
+    replaced = true;
 
-    try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ openedAt, leftAt: Date.now() }));
-    } catch {
-      // Blocked storage: the next page counts as opening the forum.
+    // When going back, Chrome only tells this page after the earlier one is on screen.
+    if (document.visibilityState === 'visible' && stored().page === page) {
+      store({ page, openedAt, leftAt: Date.now() });
     }
   });
 }
 
 /**
- * When the forum was opened, for a page that loads on screen. Reloading it, say, is not opening it again:
- * the notifications that arrived before that must still be counted.
+ * When the forum was opened, if another page of it was on screen until this one. Reloading it, say, is not opening it
+ * again: the notifications that arrived before that must still be counted.
  */
-function loadedAt(): number {
-  // Not performance.timeOrigin, which can be off from Date.now() after the device slept.
-  const startedAt = Date.now() - performance.now();
+function continued(wasOnScreen: boolean): number | undefined {
+  const { openedAt = Infinity } = stored();
 
+  // One to come is from before the clock was set back.
+  return wasOnScreen && openedAt <= Date.now() ? openedAt : undefined;
+}
+
+// Another forum can be on the same host.
+const storageKey = () => `fof-pwa.badge:${app.forum.attribute<string>('baseUrl')}`;
+
+function stored(): Partial<Visit> {
   try {
-    const previous = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? '{}');
-
-    // A page stays on screen until the next one has started to arrive. Not so if another site was visited in between.
-    if (previous.openedAt && previous.leftAt >= startedAt) return previous.openedAt;
+    return JSON.parse(sessionStorage.getItem(storageKey()) ?? '{}');
   } catch {
-    // Blocked storage.
+    return {};
   }
+}
 
-  return startedAt;
+function store(visit: Visit): void {
+  try {
+    sessionStorage.setItem(storageKey(), JSON.stringify(visit));
+  } catch {
+    // Blocked storage: every page counts as opening the forum.
+  }
 }

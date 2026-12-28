@@ -1,6 +1,6 @@
-import { jest, beforeAll, beforeEach, afterEach, test, expect } from '@jest/globals';
+import { jest, beforeEach, afterEach, test, expect } from '@jest/globals';
 import cacheStorage, { FakeResponse } from '../helpers/cacheStorage';
-import { syncAppBadge } from '../../sw/appBadge';
+import startWorker from '../helpers/startWorker';
 
 const calls: string[] = [];
 let shown: Notification[] = [];
@@ -48,11 +48,8 @@ const dismiss = (notification: Notification) => {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve));
 
-beforeAll(async () => {
-  await import('../../sw/sw');
-});
-
-beforeEach(() => {
+beforeEach(async () => {
+  await startWorker();
   calls.length = 0;
   shown = [];
   windows = [];
@@ -133,7 +130,7 @@ test('a recount that answers late cannot overwrite a later one', async () => {
       })
   );
 
-  const first = syncAppBadge();
+  const first = tell();
   // Let the first recount reach getNotifications before queuing another push.
   await flush();
   const second = push('b');
@@ -204,6 +201,20 @@ test('once the forum was opened, no recount brings the earlier ones back', async
   expect(shown).toHaveLength(3);
 });
 
+test('the time outlives the worker, which the browser stops between events', async () => {
+  at(1000);
+  await push('a');
+  await open(2000);
+  await leave(2000);
+
+  await startWorker();
+  at(3000);
+  await push('b');
+
+  expect(calls.at(-1)).toBe('set 1');
+  expect(shown).toHaveLength(2);
+});
+
 test('a push still being shown as the forum is left does not count the earlier ones', async () => {
   at(1000);
   await push('a');
@@ -229,25 +240,70 @@ test('a window opened earlier but left last does not bring the earlier ones back
   expect(calls.at(-1)).toBe('clear');
 });
 
-test('a clock that was set back does not keep the badge away', async () => {
+test('a time from before the clock was set back does not apply, not even once the clock gets there', async () => {
   await open(9000);
+  await leave(9000);
   at(1000);
-  windows = [];
   await push('a');
   expect(calls.at(-1)).toBe('set 1');
 
-  await open(2000);
-  await leave(2000);
+  await startWorker();
+  at(9500);
+  await push('b');
+  expect(calls.at(-1)).toBe('set 2');
+});
+
+test('nor does one from a page that was open as the clock was set back', async () => {
+  await open(9000);
+  at(1000);
+  await push('a');
+  await leave(9000);
+  expect(calls.at(-1)).toBe('set 1');
+});
+
+test('nor does one of a notification shown before that, once the forum was opened again', async () => {
+  at(9000);
+  await push('a');
+  await open(1000);
+  await leave(1000);
   expect(calls.at(-1)).toBe('clear');
+
+  at(2000);
+  await push('b');
+  expect(calls.at(-1)).toBe('set 1');
+});
+
+test.each([['a text'], [NaN], [Infinity], [null], [{}]])('%p is not taken for a time', async (since) => {
+  at(1000);
+  await push('a');
+  windows = [];
+  await tell(since as number);
+  expect(calls.at(-1)).toBe('set 1');
+
+  await startWorker();
+  await push('b');
+  expect(calls.at(-1)).toBe('set 2');
+});
+
+test('a page that says that it is on screen clears the badge, though Safari reports it hidden after going back', async () => {
+  at(1000);
+  await push('a');
+  expect(calls.at(-1)).toBe('set 1');
+
+  await dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since: 500, visible: true } });
+  expect(calls.at(-1)).toBe('clear');
+
+  await dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since: 500, visible: false } });
+  expect(calls.at(-1)).toBe('set 1');
 });
 
 test('another forum on the same host keeps its own time', async () => {
   await open(2000);
-  at(1000);
   const { registration } = self as unknown as { registration: { scope: string } };
   registration.scope = 'https://forum.test/other/';
 
   try {
+    await startWorker();
     at(3000);
     shown.push({ data: { shownAt: 1000 } } as unknown as Notification);
     await tell();
@@ -258,8 +314,10 @@ test('another forum on the same host keeps its own time', async () => {
   expect(calls.at(-1)).toBe('set 1');
 });
 
-test('without storage, leaving the forum still counts only the ones since it was opened', async () => {
-  const match = jest.spyOn(caches, 'match').mockRejectedValue(new Error('SecurityError'));
+test('without storage, the time is known for as long as the worker runs', async () => {
+  const blocked = [jest.spyOn(caches, 'match'), jest.spyOn(caches, 'open')].map((method) =>
+    method.mockRejectedValue(new Error('SecurityError') as never)
+  );
 
   try {
     at(1000);
@@ -268,9 +326,12 @@ test('without storage, leaving the forum still counts only the ones since it was
     at(3000);
     await push('b');
     await leave(2000);
-  } finally {
-    match.mockRestore();
-  }
+    expect(calls.at(-1)).toBe('set 1');
 
-  expect(calls.at(-1)).toBe('set 1');
+    await push('c');
+    expect(calls.at(-1)).toBe('set 2');
+    expect(shown).toHaveLength(3);
+  } finally {
+    blocked.forEach((method) => method.mockRestore());
+  }
 });
