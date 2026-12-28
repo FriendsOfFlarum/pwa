@@ -1,4 +1,5 @@
 import { jest, beforeAll, beforeEach, afterEach, test, expect } from '@jest/globals';
+import cacheStorage, { FakeResponse } from '../helpers/cacheStorage';
 
 const READ_URL = 'https://forum.test/api/pwa/notifications/read';
 const calls: string[] = [];
@@ -27,7 +28,8 @@ Object.assign(navigator, {
   setAppBadge: async (n: number) => void calls.push(`set ${n}`),
   clearAppBadge: async () => void calls.push('clear'),
 });
-Object.assign(globalThis, { fetch: request });
+const caches = cacheStorage();
+Object.assign(globalThis, { fetch: request, caches, Response: FakeResponse });
 Object.assign(AbortSignal, { timeout: () => new AbortController().signal });
 let visibility = 'visible';
 Object.assign(self, {
@@ -54,6 +56,7 @@ beforeEach(() => {
   calls.length = 0;
   shown = [];
   read = {};
+  caches.clear();
   visibility = 'visible';
   request.mockClear();
 });

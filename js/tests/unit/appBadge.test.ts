@@ -1,4 +1,5 @@
-import { jest, beforeAll, beforeEach, test, expect } from '@jest/globals';
+import { jest, beforeAll, beforeEach, afterEach, test, expect } from '@jest/globals';
+import cacheStorage, { FakeResponse } from '../helpers/cacheStorage';
 import { syncAppBadge } from '../../sw/appBadge';
 
 const calls: string[] = [];
@@ -11,6 +12,9 @@ const clearAppBadge = jest.fn(async () => void calls.push('clear'));
 
 Object.assign(navigator, { setAppBadge, clearAppBadge });
 let windows: { url: string; visibilityState: string }[] = [];
+const caches = cacheStorage();
+let now: { mockRestore: () => void } | undefined;
+Object.assign(globalThis, { caches, Response: FakeResponse });
 Object.assign(self, {
   clients: { openWindow, matchAll: async () => windows },
   registration: {
@@ -42,6 +46,8 @@ const dismiss = (notification: Notification) => {
   return dispatch('notificationclose', { notification });
 };
 
+const flush = () => new Promise((resolve) => setTimeout(resolve));
+
 beforeAll(async () => {
   await import('../../sw/sw');
 });
@@ -50,8 +56,13 @@ beforeEach(() => {
   calls.length = 0;
   shown = [];
   windows = [];
+  caches.clear();
   getNotifications.mockClear();
   openWindow.mockClear();
+});
+
+afterEach(() => {
+  now?.mockRestore();
 });
 
 test('each push shows its notification, then the badge counts the ones shown', async () => {
@@ -124,9 +135,9 @@ test('a recount that answers late cannot overwrite a later one', async () => {
 
   const first = syncAppBadge();
   // Let the first recount reach getNotifications before queuing another push.
-  await Promise.resolve();
+  await flush();
   const second = push('b');
-  await Promise.resolve();
+  await flush();
   finishRecount(notifications);
   await Promise.all([first, second]);
 
@@ -155,4 +166,111 @@ test('without the Badging API, notifications are shown and nothing else happens'
   }
 
   expect(calls).toEqual(['show a']);
+});
+
+const FORUM = 'https://forum.test/community/';
+const tell = (since?: number) => dispatch('message', { data: { type: 'fof-pwa.syncAppBadge', since } });
+const at = (time: number) => void (now = jest.spyOn(Date, 'now').mockReturnValue(time));
+const open = (time: number) => {
+  at(time);
+  windows = [{ url: FORUM, visibilityState: 'visible' }];
+  return tell(time);
+};
+const leave = (since: number) => {
+  windows = [{ url: FORUM, visibilityState: 'hidden' }];
+  return tell(since);
+};
+
+test('once the forum was opened, no recount brings the earlier ones back', async () => {
+  at(1000);
+  await push('a');
+  await push('b');
+  await push('c');
+  await open(2000);
+  await leave(2000);
+  expect(calls.at(-1)).toBe('clear');
+
+  at(3000);
+  await push('d');
+  expect(calls.at(-1)).toBe('set 1');
+  await push('e');
+  expect(calls.at(-1)).toBe('set 2');
+
+  // An earlier one.
+  await dismiss(shown[0]);
+  expect(calls.at(-1)).toBe('set 2');
+  await click(shown.at(-1)!);
+  expect(calls.at(-1)).toBe('set 1');
+  expect(shown).toHaveLength(3);
+});
+
+test('a push still being shown as the forum is left does not count the earlier ones', async () => {
+  at(1000);
+  await push('a');
+  await open(2000);
+  at(3000);
+  // Its recount runs before the page's message arrives.
+  windows = [{ url: FORUM, visibilityState: 'hidden' }];
+  await push('b');
+
+  expect(calls.at(-1)).toBe('set 1');
+});
+
+test('a window opened earlier but left last does not bring the earlier ones back', async () => {
+  await open(1000);
+  at(2000);
+  windows = [];
+  await push('a');
+  await open(3000);
+
+  await leave(1000);
+
+  expect(shown).toHaveLength(1);
+  expect(calls.at(-1)).toBe('clear');
+});
+
+test('a clock that was set back does not keep the badge away', async () => {
+  await open(9000);
+  at(1000);
+  windows = [];
+  await push('a');
+  expect(calls.at(-1)).toBe('set 1');
+
+  await open(2000);
+  await leave(2000);
+  expect(calls.at(-1)).toBe('clear');
+});
+
+test('another forum on the same host keeps its own time', async () => {
+  await open(2000);
+  at(1000);
+  const { registration } = self as unknown as { registration: { scope: string } };
+  registration.scope = 'https://forum.test/other/';
+
+  try {
+    at(3000);
+    shown.push({ data: { shownAt: 1000 } } as unknown as Notification);
+    await tell();
+  } finally {
+    registration.scope = FORUM;
+  }
+
+  expect(calls.at(-1)).toBe('set 1');
+});
+
+test('without storage, leaving the forum still counts only the ones since it was opened', async () => {
+  const match = jest.spyOn(caches, 'match').mockRejectedValue(new Error('SecurityError'));
+
+  try {
+    at(1000);
+    await push('a');
+    await open(2000);
+    at(3000);
+    await push('b');
+    await leave(2000);
+  } finally {
+    match.mockRestore();
+  }
+
+  expect(calls.at(-1)).toBe('set 1');
 });
