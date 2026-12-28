@@ -15,9 +15,6 @@ interface PushPayload {
   sentAt?: number;
 }
 
-// When the forum was last opened. The page says so when it is left.
-let lastOpenedAt = 0;
-
 // A new worker doesn't remove the caches an earlier version filled.
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -81,13 +78,10 @@ self.addEventListener('notificationclose', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'fof-pwa.removeReadNotifications') {
     // Closing them here fires no notificationclose.
-    // If the forum was left meanwhile, the earlier ones must not be counted here either.
-    event.waitUntil(removeReadNotifications().then((removed) => (removed ? syncAppBadge(lastOpenedAt) : undefined)));
+    event.waitUntil(removeReadNotifications().then((removed) => (removed ? syncAppBadge() : undefined)));
   }
 
   if (event.data?.type === 'fof-pwa.syncAppBadge') {
-    // A page from before the update sends no time.
-    lastOpenedAt = event.data.since ?? 0;
-    event.waitUntil(syncAppBadge(lastOpenedAt));
+    event.waitUntil(syncAppBadge(event.data.since, event.data.visible));
   }
 });
