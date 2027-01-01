@@ -53,7 +53,10 @@ class NotificationKey
         return IntegerKey::fits(new Notification(), $subjectId, 'subject_id') ? [$type, (int) $subjectId] : null;
     }
 
-    protected function sign(User $user, string $type, string $subjectId): string
+    /**
+     * The key without what it is about, which only a device that was sent the key recognises.
+     */
+    public function sign(User $user, string $type, string $subjectId): string
     {
         return substr(hash_hmac('sha256', "fof-pwa.notification|$user->id|$type|$subjectId", $this->secret()), 0, 32);
     }

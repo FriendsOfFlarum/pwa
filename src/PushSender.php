@@ -20,11 +20,13 @@ use Flarum\Forum\Branding\Branding;
 use Flarum\Http\UrlGenerator;
 use Flarum\Notification\AlertableInterface;
 use Flarum\Notification\Blueprint\BlueprintInterface;
+use Flarum\Notification\Notification;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
 use FoF\PWA\Model\PushSubscription;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Arr;
+use Minishlink\WebPush\Encryption;
 use Minishlink\WebPush\MessageSentReport;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
@@ -32,6 +34,13 @@ use Psr\Log\LoggerInterface;
 
 class PushSender
 {
+    protected const int MAX_READ_LISTED = 30;
+
+    /**
+     * Since they were created rather than read, as there is an index for that.
+     */
+    protected const int READ_MAX_AGE_DAYS = 7;
+
     public function __construct(
         protected LoggerInterface $logger,
         protected SettingsRepositoryInterface $settings,
@@ -59,6 +68,7 @@ class PushSender
         $this->log('[PWA PUSH] Notification Type: '.$blueprint::getType());
         $this->log('[PWA PUSH] Sending for users with ids: '.json_encode(Arr::pluck($users, 'id')));
 
+        $read = $this->readNotifications($users, $sentAt);
         $notifications = [];
 
         /** @var Collection<int, PushSubscription> $subscriptions */
@@ -69,7 +79,7 @@ class PushSender
                 continue;
             }
 
-            $payload = json_encode($this->getPayload($blueprint, $user) + $times, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $payload = $this->encode($this->getPayload($blueprint, $user) + $times, $read[$user->id] ?? []);
 
             foreach ($user->pushSubscriptions as $subscription) {
                 $subscriptions->push($subscription);
@@ -131,6 +141,56 @@ class PushSender
         $this->recordDeliveries($subscriptions, $delivered, $expired);
 
         $this->log('[PWA PUSH] Sent '.count($delivered)." notifications successfully.\n\n");
+    }
+
+    /**
+     * Push services limit the payload's size, so the earliest reads are left out if it gets too long.
+     *
+     * @param array<string, int> $read
+     */
+    protected function encode(array $payload, array $read): string
+    {
+        do {
+            $json = json_encode($payload + ($read ? ['read' => $read] : []), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        } while (strlen($json) > Encryption::MAX_COMPATIBILITY_PAYLOAD_LENGTH && array_pop($read));
+
+        return $json;
+    }
+
+    /**
+     * The notifications each user read lately, on whichever device. Browsers don't allow a push that shows nothing,
+     * so another device only learns of them from the next push, for its badge to leave them out.
+     *
+     * Only signatures are sent: marking all as read includes those about something the user can't see any more.
+     *
+     * @param User[] $users
+     *
+     * @return array<int, array<string, int>> when each was read, by user and NotificationKey::sign(), the last one first
+     */
+    protected function readNotifications(array $users, int $sentAt): array
+    {
+        $users = array_column($users, null, 'id');
+        $read = [];
+
+        Notification::query()
+            ->whereIn('user_id', array_keys($users))
+            ->whereNotNull('subject_id')
+            ->where('created_at', '>=', Carbon::createFromTimestamp($sentAt)->subDays(self::READ_MAX_AGE_DAYS))
+            // One read since may be what this push is about, and the device must not remove that.
+            ->where('read_at', '<=', Carbon::createFromTimestamp($sentAt))
+            ->select('user_id', 'type', 'subject_id')
+            ->selectRaw('MAX(read_at) AS last_read_at')
+            ->groupBy('user_id', 'type', 'subject_id')
+            ->orderByRaw('MAX(read_at) DESC, MAX(id) DESC')
+            ->groupLimit(self::MAX_READ_LISTED, 'user_id')
+            ->toBase()
+            ->get()
+            ->each(function ($row) use ($users, &$read): void {
+                $signature = $this->keys->sign($users[$row->user_id], $row->type, (string) $row->subject_id);
+                $read[$row->user_id][$signature] = Carbon::parse($row->last_read_at)->getTimestamp();
+            });
+
+        return $read;
     }
 
     /**

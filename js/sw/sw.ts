@@ -1,5 +1,5 @@
 import { syncAppBadge } from './appBadge';
-import { removeReadNotifications } from './removeReadNotifications';
+import { isRead, removeReadNotifications } from './removeReadNotifications';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -13,6 +13,8 @@ interface PushPayload {
   readUrl?: string;
   raisedAt?: number;
   sentAt?: number;
+  /** When the user read others, in seconds, by the signature that ends the notification key. */
+  read?: Record<string, number>;
 }
 
 // A new worker doesn't remove the caches an earlier version filled.
@@ -57,8 +59,14 @@ self.addEventListener('push', (event) => {
         },
       });
 
-      // Show the notification before updating the badge in case the update fails.
-      await syncAppBadge();
+      // Only once the notification is shown, in case one of these fails.
+      if (payload.read) {
+        (await self.registration.getNotifications())
+          .filter((notification) => isRead(notification, payload.read))
+          .forEach((notification) => notification.close());
+      }
+
+      await syncAppBadge(undefined, payload.read);
     })()
   );
 });

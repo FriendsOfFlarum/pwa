@@ -17,6 +17,14 @@ const isDone = ({ raisedAt, sentAt }: { raisedAt: number; sentAt: number }, read
   !!read && (read.readAt > sentAt || (read.readAt >= raisedAt && !read.unread));
 
 /**
+ * Whether a push says that this notification was read after it was sent.
+ *
+ * @param read when each was read, in seconds, by the signature that ends the notification key
+ */
+export const isRead = ({ data }: Notification, read: Record<string, number> = {}): boolean =>
+  read[data?.notification?.split('-').pop()] > data?.sentAt;
+
+/**
  * Remove the notifications on this device that were read on the forum.
  * Without an answer from the forum, all of them stay.
  *
