@@ -233,3 +233,34 @@ test('nothing is asked when there is nothing to remove, or for other messages', 
 
   expect(request).not.toHaveBeenCalled();
 });
+
+const receiveWith = (read: Record<string, number>) =>
+  dispatch('push', {
+    data: { json: () => ({ title: 'new', notification: 'postLiked-9-ffff', raisedAt: SENT_AT + 90, sentAt: SENT_AT + 90, read }) },
+  });
+
+test('a push removes the ones it says were read, and takes them off the badge', async () => {
+  visibility = 'hidden';
+  pushed('postLiked-1-aaaa');
+  const unread = pushed('postMentioned-2-bbbb');
+  const readBeforeIt = pushed('postLiked-3-cccc');
+  const beforeTheUpdate = show();
+
+  await receiveWith({ aaaa: SENT_AT + 60, cccc: SENT_AT });
+
+  expect(shown.slice(0, -1)).toEqual([unread, readBeforeIt, beforeTheUpdate]);
+  expect(shown.at(-1)!.data).toMatchObject({ notification: 'postLiked-9-ffff' });
+  expect(calls).toEqual(['set 4']);
+  expect(request).not.toHaveBeenCalled();
+});
+
+// close() did nothing in the iOS simulator.
+test('the badge leaves out the ones read that the browser does not remove', async () => {
+  visibility = 'hidden';
+  pushed('postLiked-1-aaaa').close = () => {};
+
+  await receiveWith({ aaaa: SENT_AT + 60 });
+
+  expect(shown).toHaveLength(2);
+  expect(calls).toEqual(['set 1']);
+});

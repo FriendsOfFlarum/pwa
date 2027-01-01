@@ -18,6 +18,7 @@ use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
 use FoF\PWA\FirebasePushSender;
 use FoF\PWA\Job\SendPushNotificationsJob;
+use FoF\PWA\NotificationKey;
 use FoF\PWA\PushSender;
 use FoF\PWA\Tests\fixtures\FakeWebPush;
 use FoF\PWA\Tests\fixtures\TestBlueprint;
@@ -147,6 +148,10 @@ class PushSenderTest extends TestCase
     public function recording_deliveries_does_not_query_once_per_subscription(): void
     {
         $this->prepareRecipients();
+        $this->prepareDatabase(['notifications' => array_map(
+            fn (int $userId) => $this->notification($userId, 'postLiked', $userId, readAt: Carbon::now()->toDateTimeString(), createdAt: Carbon::now()->toDateTimeString()),
+            [2, 3, 4]
+        )]);
         [$expired, $failed] = [$this->endpoint(2, 1), $this->endpoint(3, 1)];
 
         $queries = $this->queriesDuring(fn () => $this->notifyRecipients([2, 3, 4], new FakeWebPush([$expired => 410, $failed => 503])));
@@ -232,6 +237,77 @@ class PushSenderTest extends TestCase
         }
 
         return Arr::only(json_decode($sender->webPush->payloads[self::ENDPOINT], true), ['raisedAt', 'sentAt']);
+    }
+
+    #[Test]
+    public function a_push_says_which_notifications_its_recipient_read(): void
+    {
+        $this->prepareRecipients();
+        $this->prepareDatabase(['notifications' => [
+            $this->notification(2, 'postLiked', 5, readAt: '2026-01-10 09:00:00'),
+            $this->notification(2, 'postLiked', 5, readAt: '2026-01-10 10:00:00'),
+            $this->notification(2, 'postLiked', 6),
+            $this->notification(2, 'postLiked', 7, readAt: '2025-12-20 10:00:00', createdAt: '2025-12-20 09:00:00'),
+            // Read once the push was being sent, so it may be the one that the push is about.
+            $this->notification(2, 'postLiked', 8, readAt: '2026-01-10 12:00:01'),
+            $this->notification(3, 'postLiked', 9, readAt: '2026-01-10 11:00:00'),
+        ]]);
+
+        $payloads = $this->payloadsSentAt('2026-01-10 12:00:00', [2, 3, 4]);
+
+        $this->assertSame([$this->signature(2, 'postLiked', 5) => 1768039200], $payloads[2]['read']);
+        $this->assertSame([$this->signature(3, 'postLiked', 9) => 1768042800], $payloads[3]['read']);
+        $this->assertArrayNotHasKey('read', $payloads[4]);
+        // Marking all as read includes those about something the user can't see any more.
+        $this->assertStringNotContainsString('postLiked', json_encode($payloads));
+    }
+
+    #[Test]
+    public function a_push_only_lists_the_latest_reads_that_fit(): void
+    {
+        $this->prepareRecipients();
+        $this->prepareDatabase(['notifications' => array_map(
+            fn (int $i) => $this->notification(2, 'postLiked', $i, readAt: sprintf('2026-01-10 10:%02d:00', $i)),
+            range(1, 40)
+        )]);
+
+        $short = $this->payloadsSentAt('2026-01-10 12:00:00', [2])[2]['read'];
+        $long = $this->payloadsSentAt('2026-01-10 12:00:00', [2], str_repeat('a', 2500))[2]['read'];
+        $full = $this->payloadsSentAt('2026-01-10 12:00:00', [2], str_repeat('a', 3500))[2];
+
+        $this->assertSame(array_map(fn (int $i) => $this->signature(2, 'postLiked', $i), range(40, 11)), array_keys($short));
+        $this->assertSame([$this->signature(2, 'postLiked', 40), $this->signature(2, 'postLiked', 39)], array_slice(array_keys($long), 0, 2));
+        $this->assertLessThan(5, count($long));
+        $this->assertArrayNotHasKey('read', $full);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>> by recipient
+     */
+    private function payloadsSentAt(string $time, array $userIds, string $content = 'Content'): array
+    {
+        $webPush = new FakeWebPush();
+        Carbon::setTestNow($time);
+
+        try {
+            $this->notifyRecipients($userIds, $webPush, $content);
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        return array_combine($userIds, array_map(fn (int $id) => json_decode($webPush->payloads[$this->endpoint($id, 1)], true), $userIds));
+    }
+
+    private function signature(int $userId, string $type, int $subjectId): string
+    {
+        $key = $this->app()->getContainer()->make(NotificationKey::class)->make(User::findOrFail($userId), $type, $subjectId);
+
+        return substr($key, -32);
+    }
+
+    private function notification(int $userId, string $type, int $subjectId, ?string $readAt = null, string $createdAt = '2026-01-10 08:00:00'): array
+    {
+        return ['user_id' => $userId, 'type' => $type, 'subject_id' => $subjectId, 'read_at' => $readAt, 'created_at' => $createdAt];
     }
 
     private function subscription(int $id, int $userId, string $endpoint): array

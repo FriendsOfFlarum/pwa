@@ -1,3 +1,5 @@
+import { isRead } from './removeReadNotifications';
+
 declare const self: ServiceWorkerGlobalScope;
 
 const CACHE_NAME = 'fof-pwa-badge';
@@ -26,13 +28,14 @@ const misreported = new Set<string>();
  * Android already badges installed apps from their notifications.
  *
  * @param page what a page of the forum says about itself, if it asks for this
+ * @param read what a push says was read. iOS may still show those after they are closed
  */
-export function syncAppBadge(page?: Page): Promise<void> {
+export function syncAppBadge(page?: Page, read?: Record<string, number>): Promise<void> {
   // Serialize recounts so an older count cannot overwrite a newer one.
-  return (pending = pending.then(() => recount(page)));
+  return (pending = pending.then(() => recount(page, read)));
 }
 
-async function recount(page?: Page): Promise<void> {
+async function recount(page?: Page, read?: Record<string, number>): Promise<void> {
   if (!('setAppBadge' in self.navigator)) {
     return;
   }
@@ -44,7 +47,9 @@ async function recount(page?: Page): Promise<void> {
 
   try {
     const since = await lastOpenedAt(page?.openedAt);
-    const shown = (await self.registration.getNotifications()).filter(({ data }) => !since || isSince(since, data?.shownAt));
+    const shown = (await self.registration.getNotifications()).filter(
+      (notification) => (!since || isSince(since, notification.data?.shownAt)) && !isRead(notification, read)
+    );
     // Checked last, as the forum may have been opened in the meantime.
     const count = (await isForumVisible(page)) ? 0 : shown.length;
 
